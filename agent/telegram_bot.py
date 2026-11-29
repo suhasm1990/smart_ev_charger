@@ -15,7 +15,7 @@ from agent import llm_client
 from agent.alerts import add_alert, list_alerts, remove_alert
 from core import config, lifecycle, state
 from core import goal as charge_goal
-from core.manual_override import MIN_MANUAL_HOURS
+from core.manual_override import MIN_MANUAL_HOURS, manual_reset_at
 from core.tou import (
     RATE_SCHEDULES,
     get_tou_period,
@@ -795,6 +795,7 @@ def handle_message_with_llm(text: str) -> str:
 # Shown in Telegram's command menu and in /help.
 COMMANDS = (
     ("status", "Live charger, Powerwall and solar status"),
+    ("full", "Charge at max power now"),
     ("stop", "Stop charging now"),
     ("auto", "Return to automatic charging"),
     ("plan", "Run the AI planner now"),
@@ -890,6 +891,17 @@ def _bot_polling_loop():
     def _status(message):
         bot.send_chat_action(message.chat.id, "typing")
         bot.reply_to(message, status_text(), parse_mode="HTML")
+
+    @command("full", "max")
+    def _full(message):
+        s = state.snapshot()
+        if (s.manual_mode_set_at and s.charger_state == state.State.CHARGING
+                and s.active_amperage == config.MAX_CHARGER_AMPERAGE):
+            until = manual_reset_at(s.manual_mode_set_at)
+            bot.reply_to(message, f"⚡ Already charging at max power ({s.active_amperage}A). "
+                                  f"Manual mode runs until {until:%a %H:%M}; /stop or /auto to end it.")
+            return
+        bot.reply_to(message, html.escape(start_charging(config.MAX_CHARGER_AMPERAGE)))
 
     @command("stop")
     def _stop(message):
