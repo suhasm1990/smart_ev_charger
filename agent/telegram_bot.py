@@ -795,6 +795,7 @@ def handle_message_with_llm(text: str) -> str:
 # Shown in Telegram's command menu and in /help.
 COMMANDS = (
     ("status", "Live charger, Powerwall and solar status"),
+    ("full", "Charge at max power now"),
     ("stop", "Stop charging now"),
     ("auto", "Return to automatic charging"),
     ("plan", "Run the AI planner now"),
@@ -890,6 +891,10 @@ def _bot_polling_loop():
     def _status(message):
         bot.send_chat_action(message.chat.id, "typing")
         bot.reply_to(message, status_text(), parse_mode="HTML")
+
+    @command("full", "max")
+    def _full(message):
+        bot.reply_to(message, html.escape(start_charging(config.MAX_CHARGER_AMPERAGE)))
 
     @command("stop")
     def _stop(message):
