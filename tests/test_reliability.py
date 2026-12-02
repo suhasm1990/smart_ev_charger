@@ -75,6 +75,34 @@ class TestPureDecision(unittest.TestCase):
         self.assertEqual(state.charger_state, state.State.IDLE)
         self.assertIsNone(state.charge_session_start)
 
+    def test_repeated_start_rejection_alerts_once(self):
+        """The same rejection every cycle must not spam Telegram."""
+        self.mock.install(powerwall(battery_pct=80.0), charger())
+        sent = []
+        self.mock._patch(main, "notify", sent.append)
+
+        def rejected(amperage=None):
+            raise ChargePointStartError("start rejected")
+        self.mock._patch(main, "start_charger", rejected)
+
+        main.run_cycle()
+        main.run_cycle()
+        self.assertEqual(len(sent), 1)
+
+    def test_no_start_when_charger_status_is_unavailable(self):
+        """Without a status read the plug state is unknown, so no start is attempted."""
+        self.mock.install(powerwall(battery_pct=80.0), charger())
+
+        def broken_status():
+            raise RuntimeError("FORBIDDEN")
+        self.mock._patch(main, "get_charger_status", broken_status)
+        started = []
+        self.mock._patch(main, "start_charger", lambda amperage=None: started.append(amperage))
+
+        main.run_cycle()
+        self.assertEqual(started, [])
+        self.assertEqual(state.charger_state, state.State.IDLE)
+
     def test_successful_start_records_the_session(self):
         self.mock.install(powerwall(battery_pct=80.0), charger())
         main.run_cycle()

@@ -244,6 +244,8 @@ def run_cycle():
 
         stats["goal_night_kwh"] = _goal_night_kwh(now, plugged_in=stats.get("is_plugged_in", True))
         action, reason = evaluate(stats, now)
+        if action == "start" and not cp_status:
+            action, reason = "hold", "ChargePoint unreachable, so the plug state is unknown"
         log.info(
             f"CYCLE | action={action} | state={state.charger_state} | tou={tou} | "
             f"source={stats.get('data_source', '?')} | "
@@ -260,8 +262,11 @@ def run_cycle():
                 start_charger(config.DEFAULT_CHARGER_AMPERAGE)
             except ChargePointStartError as e:
                 log_chargepoint.warning(f"CHARGE START REJECTED | {e}")
-                notify(f"⚠️ <b>EV Charging Start Notice</b>\n{e}")
+                if str(e) != state.last_start_notice:  # one alert per distinct reason, not every cycle
+                    notify(f"⚠️ <b>EV Charging Start Notice</b>\n{e}")
+                state.last_start_notice = str(e)
             else:
+                state.last_start_notice = None
                 state.begin_session(now, config.DEFAULT_CHARGER_AMPERAGE)
                 log_chargepoint.info(
                     f"CHARGE STARTED | battery={stats['battery_pct']}% | solar={stats['solar_kw']}kW | "
