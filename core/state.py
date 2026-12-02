@@ -33,6 +33,7 @@ class StateSnapshot:
     last_grid_export_alert_date: str | None = None
     last_manual_grid_alert: str | None = None
     last_goal_plug_alert_date: str | None = None
+    last_start_notice: str | None = None  # last start-rejection alert, so it is not repeated every cycle
     # Manual-mode guardrails, both optional and cleared on return to auto.
     manual_guard_stop_battery_pct: float | None = None  # e.g. 30.0
     manual_guard_stop_time: datetime | None = None      # charging must stop at this time

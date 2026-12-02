@@ -30,9 +30,13 @@ async def _get_client():
     if _client is None:
         if not config.CHARGEPOINT_USERNAME or not config.CHARGEPOINT_COULOMB_TOKEN:
             raise RuntimeError("CHARGEPOINT_USERNAME and CHARGEPOINT_COULOMB_TOKEN must be configured.")
-        from python_chargepoint import ChargePoint
+        import aiohttp
+        import python_chargepoint.client as cp_client
+        # Cloudflare blocks the library's own User-Agent (python_chargepoint/x.y.z) with a
+        # 403 on the discovery call (python-chargepoint issue #23); aiohttp's default passes.
+        cp_client.USER_AGENT = aiohttp.http.SERVER_SOFTWARE
         log_chargepoint.info("Initializing new ChargePoint client session")
-        _client = await ChargePoint.create(
+        _client = await cp_client.ChargePoint.create(
             username=config.CHARGEPOINT_USERNAME,
             coulomb_token=config.CHARGEPOINT_COULOMB_TOKEN,
         )
@@ -76,19 +80,15 @@ async def _apply_amperage(client, amperage_limit: int, stage: str):
 
 async def _start_charger(amperage_limit: int):
     try:
-        try:
-            status = await _get_charger_status()
-            if not status.get("is_plugged_in", True):
-                raise ChargePointStartError("Vehicle is not plugged in. Please plug in the connector.")
-            if status.get("charging_status") == "CHARGING":
-                log_chargepoint.info("Charger is already charging. Skipping redundant start request.")
-                if status.get("amperage_limit") != amperage_limit:
-                    await _apply_amperage(await _get_client(), amperage_limit, "on running session")
-                return
-        except ChargePointStartError:
-            raise
-        except Exception as e:
-            log_chargepoint.warning(f"Charger pre-check failed, attempting start anyway: {_clean_error(e)}")
+        # A failed status read raises: never start blind on an unknown plug state.
+        status = await _get_charger_status()
+        if not status["is_plugged_in"]:
+            raise ChargePointStartError("Vehicle is not plugged in. Please plug in the connector.")
+        if status["charging_status"] == "CHARGING":
+            log_chargepoint.info("Charger is already charging. Skipping redundant start request.")
+            if status["amperage_limit"] != amperage_limit:
+                await _apply_amperage(await _get_client(), amperage_limit, "on running session")
+            return
 
         client = await _get_client()
         await _apply_amperage(client, amperage_limit, "before start")

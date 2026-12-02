@@ -2,6 +2,7 @@ import tests  # noqa: F401  -- must stay first: isolates Sheets and log files (s
 
 # isort: split
 import unittest
+import unittest.mock
 
 import services.chargepoint as cp
 from core import config
@@ -83,6 +84,43 @@ class TestChargePointHelpers(unittest.TestCase):
         calls = self._run_start({"is_plugged_in": True, "charging_status": "CHARGING",
                                  "amperage_limit": 20}, 32)
         self.assertEqual(calls, [("amps", 32)])
+
+    def test_failed_status_read_blocks_the_start(self):
+        """An unknown plug state must not lead to a blind start request."""
+        import asyncio
+        started = []
+
+        async def broken_status():
+            raise RuntimeError("FORBIDDEN")
+
+        async def fake_client():
+            started.append("client")
+
+        originals = cp._get_charger_status, cp._get_client
+        cp._get_charger_status, cp._get_client = broken_status, fake_client
+        try:
+            with self.assertRaises(RuntimeError):
+                asyncio.run(cp._start_charger(32))
+        finally:
+            cp._get_charger_status, cp._get_client = originals
+        self.assertEqual(started, [])
+
+    def test_library_user_agent_is_replaced(self):
+        """Cloudflare 403s the python_chargepoint User-Agent on the discovery call."""
+        import python_chargepoint.client as cp_client
+
+        async def create(**kwargs):
+            return cp_client.USER_AGENT
+
+        original = cp._client
+        cp._client = None
+        try:
+            with unittest.mock.patch.object(cp_client.ChargePoint, "create", create), \
+                 unittest.mock.patch.multiple(config, CHARGEPOINT_USERNAME="u", CHARGEPOINT_COULOMB_TOKEN="t"):
+                agent = cp._run(cp._get_client(), timeout=5.0)
+        finally:
+            cp._client = original
+        self.assertNotIn("python_chargepoint", agent)
 
 
 class TestChargePointLive(unittest.TestCase):
