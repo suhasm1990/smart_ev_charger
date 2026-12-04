@@ -252,7 +252,7 @@ class TestBillsUseMeteredDays(_TeslaCase):
     def setUp(self):
         super().setUp()
         # A Gateway that reads right, so Tesla's metered import passes through unchanged.
-        for key, value in (("GATEWAY_GRID_READ_PCT", 100.0), ("HOUSE_BASELINE_KW", 0.0)):
+        for key, value in (("GATEWAY_GRID_READ_PCT", 100.0), ("HOUSE_ALWAYS_ON_KW", 0.0)):
             patcher = mock.patch.object(config, key, value)
             patcher.start()
             self.addCleanup(patcher.stop)

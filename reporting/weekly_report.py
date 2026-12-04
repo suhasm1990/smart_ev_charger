@@ -4,23 +4,21 @@ Car figures come from the charger log: ChargePoint's metered kWh, split per
 15-minute slot into solar, Powerwall and grid, with the grid share priced at
 the TOU rate (the same pricing as the per-session cost message).
 
-Whole-home use is an estimate. The Tesla Gateway under-reads grid power, and
-so the home load derived from it, mostly while the car charges. So the
-Gateway's home reading is used only while the car is not charging, and the
-car's own ChargePoint kWh is added on top.
+Whole-home use comes from the same Gateway-corrected totals as the bill
+(`metered_daily_totals`), since the Tesla Gateway under-reads grid power and
+so the home load derived from it.
 """
 from datetime import date, datetime, timedelta
 
 from core import config
-from reporting import energy_history
-from reporting.csv_logger import _ev_intervals_between, _resolve_date_range, sessions_between
+from reporting.csv_logger import _ev_intervals_between, _resolve_date_range, metered_daily_totals, sessions_between
 
 _MAX_SESSIONS_LISTED = 10
 
 
 def _car_totals(start: date, end: date) -> dict:
     t = dict.fromkeys(("kwh", "solar_kwh", "battery_kwh", "grid_kwh", "cost",
-                       "peak_grid_kwh", "peak_cost", "tesla_home_while_charging_kwh"), 0.0)
+                       "peak_grid_kwh", "peak_cost"), 0.0)
     for iv in _ev_intervals_between(start, end):
         r = iv.reading
         if iv.session < 0 or r.day < start:
@@ -33,23 +31,21 @@ def _car_totals(start: date, end: date) -> dict:
         if r.tou_period in ("on_peak", "partial_peak"):
             t["peak_grid_kwh"] += iv.grid_kwh
             t["peak_cost"] += iv.grid_cost
-        t["tesla_home_while_charging_kwh"] += r.home_kw * r.interval_h
     return t
 
 
 def week_summary(start: date, end: date) -> dict:
     """Car and whole-home totals for `start`..`end` (inclusive)."""
     car = _car_totals(start, end)
-    metered = energy_history.daily_totals(start, end)
-    tesla_home = sum(d["home_kwh"] for d in metered.values())
-    house = max(0.0, tesla_home - car["tesla_home_while_charging_kwh"])
+    metered = metered_daily_totals(start, end)
+    home = sum(d["home_kwh"] for d in metered.values())
     return {
         "start": start, "end": end,
         "car": car,
         "sessions": sessions_between(start, end),
         "has_home_data": bool(metered),
-        "house_kwh": house,
-        "home_kwh": house + car["kwh"],
+        "house_kwh": max(0.0, home - car["kwh"]),
+        "home_kwh": home,
         "solar_kwh": sum(d["solar_kwh"] for d in metered.values()),
         "export_kwh": sum(d["solar_export_kwh"] for d in metered.values()),
     }
@@ -110,8 +106,8 @@ def weekly_report_text(period: str = "last_week") -> str:
         ]
         if prev["has_home_data"]:
             lines.append(f"vs previous week: {_change(this['home_kwh'], prev['home_kwh'], 'kWh')}")
-        lines.append("<i>Estimate: the Tesla Gateway under-reads grid power, so the car's kWh come from "
-                     "ChargePoint, and the rest of the house likely reads a little low.</i>")
+        lines.append("<i>Estimate: the Tesla Gateway under-reads grid power, so this uses the same "
+                     "correction as the bill (checked against the MID meter).</i>")
     else:
         lines.append("No Tesla energy history for this week yet.")
     return "\n".join(lines)

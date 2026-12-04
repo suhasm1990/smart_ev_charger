@@ -285,8 +285,13 @@ def flush(timeout: float = 10.0):
 
 # ── Reads ───────────────────────────────────────────────────────────────────
 
-def get_recent_logs(days: int = 7) -> list[dict]:
-    """Fetches recent telemetry rows, reading only the tail of the sheet."""
+def get_recent_logs(days: int = 7, headers: list = None) -> list[dict]:
+    """Fetches recent telemetry rows, reading only the tail of the sheet.
+
+    `headers` names the columns as the code writes them. The tab's own header
+    row is older and lacks columns appended since (e.g. the ChargePoint meter
+    in column 33), which would otherwise be dropped on read.
+    """
     try:
         ws = get_or_create_worksheet(TELEMETRY_TAB)
         if not ws:
@@ -296,7 +301,7 @@ def get_recent_logs(days: int = 7) -> list[dict]:
         total = _data_row_count(ws)
         if total <= 1:
             return []
-        headers = ws.row_values(1)
+        headers = headers or ws.row_values(1)
         first = max(2, total - wanted + 1)
         rows = ws.get(f"A{first}:{_col_letter(len(headers))}{total}")
         return [dict(zip(headers, r)) for r in rows if r]
