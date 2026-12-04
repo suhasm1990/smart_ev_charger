@@ -7,7 +7,7 @@ from unittest import mock
 
 import reporting.csv_logger as csv_logger
 from core.tou import get_tou_rate
-from reporting import energy_history, weekly_report
+from reporting import weekly_report
 
 
 def _row(ts, charger_state, meter_kwh, solar_kw=0.0, battery_kw=0.0, home_kw=2.7, action="charging"):
@@ -34,7 +34,7 @@ class TestWeeklyReport(unittest.TestCase):
     def setUp(self):
         patches = [
             mock.patch.object(csv_logger, "get_all_log_rows", return_value=ROWS),
-            mock.patch.object(energy_history, "daily_totals",
+            mock.patch.object(weekly_report, "metered_daily_totals",
                               side_effect=lambda start, end: {start: _day(12.0, 20.0, 5.0)}),
         ]
         for p in patches:
@@ -50,9 +50,9 @@ class TestWeeklyReport(unittest.TestCase):
         self.assertAlmostEqual(car["grid_kwh"], 1.15)
         self.assertAlmostEqual(car["cost"], 1.15 * get_tou_rate(datetime(2026, 11, 11, 12, 15)))
         self.assertEqual(len(s["sessions"]), 1)
-        # Tesla's home reading during the 3 charging slots (2.7 kW x 0.25 h each) is swapped for the car's own kWh.
-        self.assertAlmostEqual(s["house_kwh"], 12.0 - 3 * 2.7 * 0.25)
-        self.assertAlmostEqual(s["home_kwh"], s["house_kwh"] + 3.8)
+        # Whole home is the bill's Gateway-corrected home total; the rest of the house is that less the car.
+        self.assertEqual(s["home_kwh"], 12.0)
+        self.assertAlmostEqual(s["house_kwh"], 12.0 - 3.8)
 
     def test_report_text(self):
         with mock.patch.object(csv_logger, "datetime", wraps=datetime) as dt:
@@ -60,7 +60,7 @@ class TestWeeklyReport(unittest.TestCase):
             text = weekly_report.weekly_report_text("last_week")
         self.assertIn("Nov 9 – Nov 15", text)
         self.assertIn("1 session · 3.8 kWh", text)
-        self.assertIn("Whole home ≈ <b>14 kWh</b>", text)
+        self.assertIn("Whole home ≈ <b>12 kWh</b>", text)
         self.assertIn("vs previous week: +3.8 kWh", text)
 
     def test_week_without_charging(self):
