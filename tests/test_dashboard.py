@@ -122,7 +122,7 @@ class TestMonth(DashboardTestCase):
 
     def fixed_gateway(self):
         self.mock._patch(config, "GATEWAY_GRID_READ_PCT", 100.0)
-        self.mock._patch(config, "HOUSE_BASELINE_KW", 0.0)
+        self.mock._patch(config, "HOUSE_ALWAYS_ON_KW", 0.0)
 
     def test_a_gateway_that_reads_right_passes_tesla_import_through(self):
         self.fixed_gateway()
@@ -150,14 +150,22 @@ class TestMonth(DashboardTestCase):
         self.assertAlmostEqual(month["grid_kwh"], car, delta=0.5)  # MID-like, not Tesla's 13.5
         self.assertGreater(month["gateway_added_kwh"], 20)
 
-    def test_idle_house_the_gateway_shows_as_nothing_gets_the_baseline(self):
+    def test_always_on_load_the_gateway_misses_is_added_every_hour(self):
+        # Oct 23-29 2026: Tesla showed ~0 grid import, the MID meter ~3 kWh a day.
         self.fixed_gateway()
-        self.mock._patch(config, "HOUSE_BASELINE_KW", 0.2)
+        self.mock._patch(config, "HOUSE_ALWAYS_ON_KW", 0.2)
         for row in self.rows:
             row.update(solar_kw="0", home_kw="0", grid_kw="0", battery_kw="0",
                        charger_state="IDLE", charger_amperage="0", session_active_minutes="0")
         seed_energy_history(self.rows, self)
-        self.assertAlmostEqual(self.month()["grid_kwh"], 0.2 * 24, places=1)
+        hours_so_far = datetime.now(config.TZ).hour + 1
+        self.assertAlmostEqual(self.month()["grid_kwh"], 0.2 * hours_so_far, delta=0.21)
+
+    def test_always_on_load_follows_the_tou_hours(self):
+        self.mock._patch(config, "HOUSE_ALWAYS_ON_KW", 0.15)
+        weekday = datetime(2026, 11, 17).date()  # Tuesday
+        kwh = {b: round(v[0], 2) for b, v in csv_logger._always_on(weekday).items()}
+        self.assertEqual(kwh, {"on_peak": 0.45, "partial_peak": 1.05, "off_peak": 2.1})
 
     def test_bill_lines_add_up_and_projection_covers_the_month(self):
         bill = self.month()["bill"]

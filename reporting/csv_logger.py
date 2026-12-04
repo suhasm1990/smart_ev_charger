@@ -345,7 +345,7 @@ def get_all_log_rows(days: int = 7, force_refresh: bool = False) -> list[dict]:
     rows = []
     try:
         from services.sheets_db import get_recent_logs
-        rows = get_recent_logs(days=days)
+        rows = get_recent_logs(days=days, headers=CSV_HEADERS)
     except Exception as e:
         log_csv.warning(f"Google Sheets unavailable, falling back to local CSV: {e}")
 
@@ -691,48 +691,56 @@ def gateway_corrected_import(tesla_kwh: float, car_grid_kwh: float) -> float:
     return car_grid_kwh + max(0.0, tesla_kwh - ratio * car_grid_kwh) / ratio
 
 
+def _always_on(day: date) -> dict[str, list[float]]:
+    """[kWh, cost] per TOU bucket of the house load the Gateway never sees, for the hours of `day` so far."""
+    out = {b: [0.0, 0.0] for b in _BUCKETS}
+    now = datetime.now(config.TZ)
+    for hour in range(24):
+        when = datetime(day.year, day.month, day.day, hour, tzinfo=config.TZ)
+        if when >= now:
+            break
+        part = out[_bucket(get_tou_period(when))]
+        part[0] += config.HOUSE_ALWAYS_ON_KW
+        part[1] += config.HOUSE_ALWAYS_ON_KW * get_tou_rate(when)
+    return out
+
+
 def metered_daily_totals(start: date, end: date) -> dict[date, dict]:
     """Tesla's metered daily totals with grid import corrected for the Gateway's under-reading.
 
-    Checked against the MID meter (Nov 14 2026, hourly): Tesla's grid clamp
-    read ~35% of the billed import (2.7 kW shown while the car drew 7.7 kW
-    overnight) and showed the ~0.2 kW evening house load as nothing. So, per
-    day and TOU bucket, grid import is rebuilt from three parts:
-      car       ChargePoint kWh less solar and Powerwall (accurate meters)
-      rest      Tesla's import less its share of the car, scaled up by the read ratio
-      baseline  HOUSE_BASELINE_KW for logged slots where Tesla shows no solar,
-                no home load and the car is idle
-    With GATEWAY_GRID_READ_PCT=100 and HOUSE_BASELINE_KW=0 (a fixed Gateway)
+    Calibrated against the MID meter (Oct 22-31 daily, Nov 14 hourly, and the
+    Nov 2026 bill: 763 vs 776 kWh): Tesla's grid clamp reads ~35% of the
+    billed import (2.7 kW shown while the car drew 7.7 kW) and misses a steady
+    ~0.15 kW house load altogether (quiet days: Tesla ~0, MID ~3 kWh). So,
+    per day and TOU bucket, grid import is rebuilt from three parts:
+      car        ChargePoint kWh less solar and Powerwall (accurate meters)
+      rest       Tesla's import less its share of the car, scaled up by the read ratio
+      always-on  HOUSE_ALWAYS_ON_KW for every hour
+    With GATEWAY_GRID_READ_PCT=100 and HOUSE_ALWAYS_ON_KW=0 (a fixed Gateway)
     this is Tesla's import, plus any car import it still missed. Export is
     left as Tesla metered it.
     """
     metered = energy_history.daily_totals(start, end)
     # day -> bucket -> [kWh, cost]
     car = {day: {b: [0.0, 0.0] for b in _BUCKETS} for day in metered}
-    floor = {day: {b: [0.0, 0.0] for b in _BUCKETS} for day in metered}
     for iv in _ev_intervals_between(start, end):
         r = iv.reading
-        if r.day not in metered:
-            continue
-        if iv.session >= 0:
-            part, kwh = car[r.day][_bucket(r.tou_period)], iv.grid_kwh
-        elif all(_num(r.row.get(k)) < 0.05 for k in ("solar_kw", "home_kw", "battery_kw")):  # raw, before night clamping
-            part, kwh = floor[r.day][_bucket(r.tou_period)], config.HOUSE_BASELINE_KW * r.interval_h
-        else:
-            continue
-        part[0] += kwh
-        part[1] += kwh * r.rate
+        if r.day in metered and iv.session >= 0:
+            part = car[r.day][_bucket(r.tou_period)]
+            part[0] += iv.grid_kwh
+            part[1] += iv.grid_kwh * r.rate
 
     out = {}
     for day, m in metered.items():
+        always_on = _always_on(day)
         d = dict(m, tesla_grid_import_kwh=m["grid_import_kwh"], grid_import_kwh=0.0, variable_grid_cost=0.0)
         for b in _BUCKETS:
             tesla_kwh, tesla_cost = m[f"{b}_grid_kwh"], m[f"{b}_grid_cost"]
             car_kwh, car_cost = car[day][b]
-            floor_kwh, floor_cost = floor[day][b]
+            base_kwh, base_cost = always_on[b]
             rest = gateway_corrected_import(tesla_kwh, car_kwh) - car_kwh
-            kwh = car_kwh + rest + floor_kwh
-            cost = car_cost + rest * (tesla_cost / tesla_kwh if tesla_kwh else 0.0) + floor_cost
+            kwh = car_kwh + rest + base_kwh
+            cost = car_cost + rest * (tesla_cost / tesla_kwh if tesla_kwh else 0.0) + base_cost
             d[f"{b}_grid_kwh"], d[f"{b}_grid_cost"] = kwh, cost
             d["grid_import_kwh"] += kwh
             d["variable_grid_cost"] += cost

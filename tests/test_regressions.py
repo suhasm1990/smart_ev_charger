@@ -669,7 +669,7 @@ class TestLogRowsCoverPeriod(unittest.TestCase):
     def setUp(self):
         self._fetch = sheets_db.get_recent_logs
         self.requested = []
-        sheets_db.get_recent_logs = lambda days=7: self.requested.append(days) or [{"date": "2026-10-01"}]
+        sheets_db.get_recent_logs = lambda days=7, headers=None: self.requested.append(days) or [{"date": "2026-10-01"}]
         csv_logger._log_rows_cache = None
 
     def tearDown(self):
