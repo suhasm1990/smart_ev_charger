@@ -42,7 +42,14 @@ class TestChargePointTimeout(unittest.TestCase):
         self.assertEqual(cp._run(quick(), timeout=5.0), "ok")
 
     def test_call_timeout_stays_below_cycle_budget(self):
-        self.assertLess(cp.CHARGEPOINT_CALL_TIMEOUT, main.CYCLE_TIMEOUT_SECONDS)
+        self.assertLess(cp.CHARGEPOINT_CALL_TIMEOUT + cp.CHARGEPOINT_START_TIMEOUT, main.CYCLE_TIMEOUT_SECONDS)
+
+    def test_start_timeout_reads_as_a_start_error(self):
+        async def hang(amperage):
+            await asyncio.sleep(10)
+        with mock.patch.object(cp, "_start_charger", hang), mock.patch.object(cp, "CHARGEPOINT_START_TIMEOUT", 0.2):
+            with self.assertRaisesRegex(cp.ChargePointStartError, "did not confirm the start"):
+                cp.start_charger(32)
 
 
 class TestPureDecision(unittest.TestCase):

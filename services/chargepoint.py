@@ -232,10 +232,13 @@ def _ensure_loop() -> asyncio.AbstractEventLoop:
         return _loop
 
 
-# Must stay comfortably below main.CYCLE_TIMEOUT_SECONDS (45s): a cycle makes up
+# Must stay comfortably below main.CYCLE_TIMEOUT_SECONDS (150s): a cycle makes up
 # to two ChargePoint calls, and only cancellation *inside* the event loop can
 # actually unblock a hung vendor call — future.cancel() cannot.
 CHARGEPOINT_CALL_TIMEOUT = 30.0
+# A start waits for the charger to confirm: the library polls up to 20 x 3s, so
+# the 30s budget above cut it off with a blank TimeoutError before the real answer.
+CHARGEPOINT_START_TIMEOUT = 90.0
 
 
 def _run(coro, timeout: float = CHARGEPOINT_CALL_TIMEOUT):
@@ -252,7 +255,12 @@ def _run(coro, timeout: float = CHARGEPOINT_CALL_TIMEOUT):
 
 
 def start_charger(amperage_limit: int = None):
-    _run(_start_charger(amperage_limit if amperage_limit is not None else config.DEFAULT_CHARGER_AMPERAGE))
+    amperage = amperage_limit if amperage_limit is not None else config.DEFAULT_CHARGER_AMPERAGE
+    try:
+        _run(_start_charger(amperage), timeout=CHARGEPOINT_START_TIMEOUT)
+    except TimeoutError as e:
+        raise ChargePointStartError(
+            f"ChargePoint did not confirm the start within {CHARGEPOINT_START_TIMEOUT:.0f}s.") from e
 
 
 def stop_charger():
