@@ -725,11 +725,56 @@ class TestModelNameDrivesProvider(unittest.TestCase):
 
         from agent import telegram_bot
         self.config.GEMINI_API_KEY = "g"
-        with patch.object(self.config, "update") as update:
+        with patch.object(self.config, "update") as update, \
+                patch.object(self.llm_client, "test_model"), patch.object(self.config, "LLM_SAVED_MODELS", ""):
             telegram_bot.switch_llm_model("gemini-2.5-pro")
-            update.assert_called_with(LLM_PROVIDER="gemini", LLM_MODEL="gemini-2.5-pro")
+            update.assert_called_with(LLM_PROVIDER="gemini", LLM_MODEL="gemini-2.5-pro",
+                                      LLM_SAVED_MODELS="gemini-2.5-pro")
             telegram_bot.switch_llm_model("default")
             update.assert_called_with(LLM_PROVIDER="", LLM_MODEL="")
+
+    def test_provider_prefix_names_the_host(self):
+        split = self.llm_client.split_model
+        self.assertEqual(split("nvidia:moonshotai/kimi-k3.1-pro"), ("nvidia", "moonshotai/kimi-k3.1-pro"))
+        self.assertEqual(split("openrouter:qwen/qwen3-coder:free"), ("openrouter", "qwen/qwen3-coder:free"))
+        self.assertEqual(split("qwen/qwen3-coder:free"), (None, "qwen/qwen3-coder:free"))
+        self.assertEqual(split("gemini-4-hydrogen"), ("gemini", "gemini-4-hydrogen"))
+
+    def test_prefixed_model_resolves_to_its_host(self):
+        from unittest.mock import patch
+        self.config.LLM_MODEL = "groq:openai/gpt-oss-120b"
+        with patch.object(self.config, "GROQ_API_KEY", "q"):
+            cfg = self.llm_client.resolve_llm_config()
+        self.assertEqual((cfg["provider"], cfg["model"], cfg["api_key"]), ("groq", "openai/gpt-oss-120b", "q"))
+        self.assertEqual(self.llm_client.format_model_name("groq", cfg["model"]), "groq/openai/gpt-oss-120b")
+        self.assertEqual(self.llm_client.format_model_name("nvidia", "openai/gpt-oss-120b"),
+                         "openai/openai/gpt-oss-120b")
+        self.assertEqual(self.llm_client.format_model_name("gemini", "gemini/gemini-3.8-flash"),
+                         "gemini/gemini-3.8-flash")
+
+    def test_added_model_is_tested_saved_and_listed(self):
+        from unittest.mock import patch
+
+        from agent import telegram_bot
+        with patch.object(self.config, "NVIDIA_API_KEY", "n"), patch.object(self.config, "update") as update, \
+                patch.object(self.config, "LLM_SAVED_MODELS", "gemini-3.8-flash"), \
+                patch.object(self.llm_client, "test_model") as test:
+            reply = telegram_bot.switch_llm_model("nvidia", "moonshotai/kimi-k3.1-pro")
+        test.assert_called_once()
+        self.assertEqual(test.call_args[0][0]["model"], "moonshotai/kimi-k3.1-pro")
+        update.assert_called_with(LLM_PROVIDER="nvidia", LLM_MODEL="nvidia:moonshotai/kimi-k3.1-pro",
+                                  LLM_SAVED_MODELS="nvidia:moonshotai/kimi-k3.1-pro,gemini-3.8-flash")
+        self.assertIn("✅", reply)
+
+    def test_model_that_fails_the_test_call_is_not_saved(self):
+        from unittest.mock import patch
+
+        from agent import telegram_bot
+        with patch.object(self.config, "NVIDIA_API_KEY", "n"), patch.object(self.config, "update") as update, \
+                patch.object(self.llm_client, "test_model", side_effect=Exception("404 model not found")):
+            reply = telegram_bot.switch_llm_model("nvidia:no-such/model")
+        update.assert_not_called()
+        self.assertIn("current model stays", reply)
 
     def test_stale_former_default_in_sheets_follows_code_default(self):
         from unittest.mock import patch
