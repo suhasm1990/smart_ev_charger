@@ -29,6 +29,8 @@ GEMINI = {"models": [
     {"name": "models/gemini-4-hydrogen", "supportedGenerationMethods": ["generateContent"]},
     {"name": "models/gemini-embedding-2", "supportedGenerationMethods": ["embedContent"]},
     {"name": "models/gemini-4-flash-tts", "supportedGenerationMethods": ["generateContent"]},
+    {"name": "models/gemini-robotics-er-2-preview", "supportedGenerationMethods": ["generateContent"]},
+    {"name": "models/gemini-flash-latest", "supportedGenerationMethods": ["generateContent"]},
 ]}
 
 
@@ -55,7 +57,7 @@ class TestFreeModels(unittest.TestCase):
     def test_only_free_chat_models_from_providers_with_keys(self):
         lists = {p: ids for p, ids, _ in model_catalog.free_models()}
         self.assertEqual(list(lists), ["gemini", "groq", "openrouter"])  # no NVIDIA key
-        self.assertEqual(lists["gemini"], ["gemini-4-hydrogen", "gemini-3.8-flash"])
+        self.assertEqual(lists["gemini"], ["gemini-flash-latest", "gemini-4-hydrogen", "gemini-3.8-flash"])
         self.assertEqual(lists["groq"], ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"])
         self.assertEqual(lists["openrouter"], ["nvidia/nemotron-3-ultra-550b-a55b:free",
                                                "google/gemma-4-26b-a4b-it:free"])

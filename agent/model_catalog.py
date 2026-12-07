@@ -12,9 +12,12 @@ from core import config
 # Providers listed, in this order. OpenAI and Anthropic have no free tier.
 FREE_PROVIDERS = ("gemini", "nvidia", "groq", "openrouter")
 
-# Model ids with these words are speech, embedding, safety or image models, not chat.
+# Model ids with these words are speech, embedding, safety, code-completion,
+# robotics or image models, not chat. (A tap on one that slips through fails the
+# test call, so nothing breaks.)
 _NOT_CHAT = ("embed", "rerank", "guard", "safety", "whisper", "tts", "orpheus", "reward",
-             "image", "audio", "live", "parse", "clip", "ocr", "detector", "retriever")
+             "image", "audio", "live", "parse", "clip", "ocr", "detector", "retriever",
+             "starcoder", "gliner", "pii", "cosmos", "calibration", "robotics", "banana")
 
 
 def _get(url: str, key: str) -> dict:
@@ -33,12 +36,14 @@ def _gemini(key: str) -> list[str]:
     r.raise_for_status()
     names = [m["name"].removeprefix("models/") for m in r.json().get("models", [])
              if "generateContent" in m.get("supportedGenerationMethods", [])]
-    # No release dates here; a higher version sorts first, which is close enough.
-    return sorted((n for n in names if n.startswith("gemini")), reverse=True)
+    # No release dates here: Google's "-latest" aliases first, then a higher version first.
+    names = sorted((n for n in names if n.startswith("gemini")), reverse=True)
+    return sorted(names, key=lambda n: not n.endswith("-latest"))
 
 
 def _nvidia(key: str) -> list[str]:
     # Every model in NVIDIA's API catalog is free to call for developers (rate-limited).
+    # Its "created" dates are all one placeholder, so this list is alphabetical.
     return _newest_first(_get("https://integrate.api.nvidia.com/v1/models", key)["data"])
 
 
