@@ -1,4 +1,4 @@
-"""Model-agnostic LLM access (Gemini, NVIDIA, OpenAI, Anthropic) via litellm."""
+"""Model-agnostic LLM access (Gemini, NVIDIA, OpenRouter, Groq, OpenAI, Anthropic) via litellm."""
 import html
 import inspect
 import json
@@ -21,6 +21,8 @@ except Exception:
 PROVIDER_DEFAULTS = {
     "gemini":    ("GEMINI_API_KEY", None, "gemini/"),
     "nvidia":    ("NVIDIA_API_KEY", "https://integrate.api.nvidia.com/v1", "openai/"),
+    "openrouter": ("OPENROUTER_API_KEY", None, "openrouter/"),
+    "groq":      ("GROQ_API_KEY", None, "groq/"),
     "openai":    ("OPENAI_API_KEY", None, ""),
     "anthropic": ("ANTHROPIC_API_KEY", None, ""),
 }
@@ -29,6 +31,8 @@ PROVIDER_DEFAULTS = {
 PROVIDER_MODELS = {
     "gemini":    config.DEFAULT_LLM_MODEL,
     "nvidia":    "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "openrouter": "openai/gpt-oss-120b:free",
+    "groq":      "openai/gpt-oss-120b",
     "openai":    "gpt-4o",
     "anthropic": "claude-sonnet-5",
 }
@@ -101,19 +105,38 @@ def infer_provider(model: str) -> str | None:
     return None
 
 
+def split_model(name: str) -> tuple[str | None, str]:
+    """('nvidia', 'moonshotai/kimi-k3.1-pro') for 'nvidia:moonshotai/kimi-k3.1-pro'.
+
+    A 'provider:' prefix names the provider outright, for models whose id doesn't
+    reveal it (NVIDIA, OpenRouter and Groq host other companies' models).
+    Without one, the provider is inferred from the name.
+    """
+    name = (name or "").strip()
+    prefix, sep, rest = name.partition(":")
+    if sep and prefix.lower() in PROVIDER_DEFAULTS:
+        return prefix.lower(), rest.strip()
+    return infer_provider(name), name
+
+
 def resolve_llm_config() -> dict:
     """Resolves the active provider, model, key, and base URL from config.
 
     The model name decides the provider; LLM_PROVIDER only matters for a name
     that doesn't reveal one (e.g. a custom model behind LLM_BASE_URL).
     """
-    model = (config.LLM_MODEL or "").strip() or config.DEFAULT_LLM_MODEL
-    provider = infer_provider(model) or (config.LLM_PROVIDER or "").lower().strip()
+    provider, model = split_model(config.LLM_MODEL or config.DEFAULT_LLM_MODEL)
+    provider = provider or (config.LLM_PROVIDER or "").lower().strip()
     if not provider:
         provider = next(
             (p for p, (key_attr, _, _) in PROVIDER_DEFAULTS.items() if getattr(config, key_attr, "")),
             "gemini",
         )
+    return config_for(provider, model)
+
+
+def config_for(provider: str, model: str) -> dict:
+    """Key and base URL for running `model` on `provider`."""
     key_attr, default_base_url, _ = PROVIDER_DEFAULTS.get(provider, ("", None, ""))
     return {
         "provider": provider,
@@ -191,7 +214,10 @@ def model_label(cfg: dict = None) -> str:
 def format_model_name(provider: str, model_name: str) -> str:
     """Applies the litellm routing prefix a provider needs."""
     prefix = PROVIDER_DEFAULTS.get(provider, ("", None, ""))[2]
-    return f"{prefix}{model_name}" if prefix and not model_name.startswith(prefix) else model_name
+    # NVIDIA routes through litellm's "openai/", which is also the start of ids it
+    # hosts (openai/gpt-oss-120b), so only a provider's own name counts as already prefixed.
+    already = prefix == f"{provider}/" and model_name.startswith(prefix)
+    return model_name if already or not prefix else f"{prefix}{model_name}"
 
 
 # Thinking level for Gemini 3+ models. Left unset, Gemini thinks at its highest
@@ -278,6 +304,15 @@ def _complete(**kwargs):
             wait = 3 * (attempt + 1)
             log.warning(f"Transient LLM error ({type(e).__name__}); retrying in {wait}s ({attempt + 1}/{RETRY_ATTEMPTS})")
             time.sleep(wait)
+
+
+def test_model(cfg: dict):
+    """One tiny call to check a model answers at all; raises the provider's error if not."""
+    if litellm is None:
+        raise RuntimeError("litellm is not installed.")
+    _, kwargs = _completion_kwargs(cfg)
+    kwargs["timeout"] = CHAT_TIMEOUT
+    litellm.completion(messages=[{"role": "user", "content": "Reply with OK."}], **kwargs)
 
 
 def _stream_text(**kwargs) -> str:

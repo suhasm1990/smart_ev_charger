@@ -270,22 +270,30 @@ _MODEL_ALIASES = {
     "nemotron-super": "nvidia/nemotron-3.5-super-vl-120b-a12b",
     "nemotron-ultra": "nvidia/nemotron-3-ultra-550b-a55b",
     "nemotron-nano": "nvidia/nemotron-3-nano-30b-a3b",
+    "openrouter": None, "groq": None,
     "openai": None, "chatgpt": None, "gpt": None,
     "anthropic": None, "claude": None, "sonnet": None,
 }
 # Provider for each bare provider-name alias above.
 _PROVIDER_ALIASES = {
     "gemini": "gemini", "google": "gemini", "nvidia": "nvidia", "nemotron": "nvidia",
+    "openrouter": "openrouter", "groq": "groq",
     "openai": "openai", "chatgpt": "openai", "gpt": "openai",
     "anthropic": "anthropic", "claude": "anthropic", "sonnet": "anthropic",
 }
+_SAVED_MODELS_KEPT = 8
+
+
+def saved_models() -> list[str]:
+    """Models that passed the test call when added, newest first."""
+    return [m for m in config.LLM_SAVED_MODELS.split(",") if m.strip()]
 
 
 def switch_llm_model(provider: str = "", model_name: str = None) -> str:
-    """Switches the active AI model, or reports the current one. The provider is worked out from the model name.
+    """Switches the active AI model, or reports the current one. A new model is test-called first and only saved if it answers.
 
     Args:
-        provider: A model name (e.g. 'gemini-4-hydrogen', 'nvidia/nemotron-3.5-super-vl-120b-a12b'), a shortcut ('gemini', 'nvidia', 'claude', 'gemini-pro', 'nemotron-ultra'), 'default' to go back to the built-in default, or 'status'.
+        provider: A model name (e.g. 'gemini-4-hydrogen'), 'provider:model-id' for a model hosted by another company (e.g. 'nvidia:moonshotai/kimi-k3.1-pro', 'groq:openai/gpt-oss-120b', 'openrouter:qwen/qwen3-coder:free'), a shortcut ('gemini', 'nvidia', 'groq', 'gemini-pro'), 'default' to go back to the built-in default, or 'status'.
         model_name: Optional specific model name; when given, it wins over the first argument.
     """
     key = (provider or "").strip()
@@ -295,29 +303,82 @@ def switch_llm_model(provider: str = "", model_name: str = None) -> str:
         return f"Currently using <b>{cfg['provider'].upper()}</b> with model <code>{cfg['model']}</code>."
 
     if model_name:
+        # "/model nvidia moonshotai/kimi-k3.1-pro" reads as "nvidia:moonshotai/kimi-k3.1-pro".
         model = model_name.strip()
+        if lowered in _PROVIDER_ALIASES:
+            model = f"{_PROVIDER_ALIASES[lowered]}:{model}"
     elif lowered in ("default", "reset"):
         # Store "follow the default" rather than today's default, so a later code change still applies.
         config.update(LLM_PROVIDER="", LLM_MODEL="")
         log.info(f"AI model reset to the code default '{config.DEFAULT_LLM_MODEL}'")
         return f"✅ Back to the default AI model (<code>{config.DEFAULT_LLM_MODEL}</code>)."
-    elif lowered in _MODEL_ALIASES:
-        model = _MODEL_ALIASES[lowered] or llm_client.PROVIDER_MODELS[_PROVIDER_ALIASES[lowered]]
+    elif _MODEL_ALIASES.get(lowered):
+        model = _MODEL_ALIASES[lowered]
+    elif lowered in _PROVIDER_ALIASES:
+        name = _PROVIDER_ALIASES[lowered]
+        model = f"{name}:{llm_client.PROVIDER_MODELS[name]}"
     else:
         model = key
 
-    resolved = llm_client.infer_provider(model) or (lowered if lowered in llm_client.PROVIDER_DEFAULTS else None)
+    resolved, bare = llm_client.split_model(model)
     if resolved is None:
-        return (f"Error: Can't tell which provider '{model}' belongs to. Use a full model name like "
-                f"<code>gemini-4-hydrogen</code> or a shortcut ({', '.join(llm_client.PROVIDER_DEFAULTS)}).")
+        return (f"Error: Can't tell which provider <code>{html.escape(model)}</code> belongs to. Put the provider "
+                f"first, like <code>nvidia:moonshotai/kimi-k3.1-pro</code> ({', '.join(llm_client.PROVIDER_DEFAULTS)}).")
 
-    key_attr = llm_client.PROVIDER_DEFAULTS[resolved][0]
-    if not getattr(config, key_attr, ""):
-        return f"Warning: {key_attr} is not configured in .env."
+    cfg = llm_client.config_for(resolved, bare)
+    if not cfg["api_key"]:
+        return f"Warning: {llm_client.PROVIDER_DEFAULTS[resolved][0]} is not configured in .env."
 
-    config.update(LLM_PROVIDER=resolved, LLM_MODEL=model)
+    try:
+        llm_client.test_model(cfg)
+    except Exception as e:
+        log.error(f"Test call to '{model}' failed: {e}")
+        return (f"❌ <code>{html.escape(model)}</code> didn't answer a test call, so the current model stays.\n"
+                f"{html.escape(llm_client.friendly_error(e))}")
+
+    saved = [model] + [m for m in saved_models() if m != model]
+    config.update(LLM_PROVIDER=resolved, LLM_MODEL=model, LLM_SAVED_MODELS=",".join(saved[:_SAVED_MODELS_KEPT]))
     log.info(f"AI model switched to provider='{resolved}', model='{model}'")
-    return f"✅ Switched active AI model to <b>{resolved.upper()}</b> (<code>{model}</code>)."
+    return f"✅ Tested and switched the AI model to <b>{resolved.upper()}</b> (<code>{html.escape(bare)}</code>)."
+
+
+# Model strings behind the buttons of the latest /model free list; a button
+# carries only its index because Telegram caps button data at 64 bytes.
+_model_choices: list[str] = []
+_MODELS_PER_PROVIDER = 10
+
+
+def free_models_menu(word: str = "") -> tuple[str, telebot.types.InlineKeyboardMarkup]:
+    """The /model free message: free chat models by host, one button each."""
+    from agent import model_catalog
+    current = llm_client.split_model(config.LLM_MODEL or config.DEFAULT_LLM_MODEL)
+    _model_choices.clear()
+    lines = ["🆓 <b>Free AI models</b>: tap one to test it and switch. ✓ is the one in use."]
+    markup = telebot.types.InlineKeyboardMarkup()
+    for host, ids, error in model_catalog.free_models(word):
+        if error is not None:
+            lines.append(f"• {host}: couldn't load the list ({html.escape(llm_client.friendly_error(error))})")
+            continue
+        note = f", showing {_MODELS_PER_PROVIDER}; add a word to narrow, e.g. /model free {host} kimi" \
+            if len(ids) > _MODELS_PER_PROVIDER else ""
+        lines.append(f"• {host}: {len(ids)} found{note}")
+        if not ids:
+            continue
+        markup.row(telebot.types.InlineKeyboardButton(f"— {host.upper()} —", callback_data="model:header"))
+        buttons = []
+        for model_id in ids[:_MODELS_PER_PROVIDER]:
+            _model_choices.append(f"{host}:{model_id}")
+            label = model_id.split("/")[-1] + (" ✓" if (host, model_id) == current else "")
+            buttons.append(telebot.types.InlineKeyboardButton(label, callback_data=f"model:{len(_model_choices) - 1}"))
+        for i in range(0, len(buttons), 2):
+            markup.row(*buttons[i:i + 2])
+    return "\n".join(lines), markup
+
+
+def pick_model_button(data: str) -> str | None:
+    """The model behind a /model free button, or None for a header or an out-of-date list."""
+    index = data.removeprefix("model:")
+    return _model_choices[int(index)] if index.isdigit() and int(index) < len(_model_choices) else None
 
 
 def set_battery_thresholds(start_pct: float, stop_pct: float) -> str:
@@ -871,6 +932,11 @@ def _bot_polling_loop():
     @command("model", "models")
     def _model(message):
         parts = (message.text or "").strip().split(maxsplit=2)
+        if len(parts) > 1 and parts[1].lower() == "free":
+            bot.send_chat_action(message.chat.id, "typing")
+            text, markup = free_models_menu(parts[2] if len(parts) > 2 else "")
+            bot.reply_to(message, text, parse_mode="HTML", reply_markup=markup)
+            return
         if len(parts) == 1:
             cfg = llm_client.resolve_llm_config()
             bot.reply_to(message, (
@@ -878,14 +944,34 @@ def _bot_polling_loop():
                 f"• <b>Provider</b>: <code>{cfg['provider']}</code>\n"
                 f"• <b>Model</b>: <code>{html.escape(cfg['model'])}</code>\n"
                 f"• <b>Default</b>: <code>{config.DEFAULT_LLM_MODEL}</code>\n\n"
-                f"<b>Quick switch:</b> <code>/model &lt;any model name&gt;</code>, or\n"
-                + "\n".join(f"• <code>/model {alias}</code>" for alias in
-                            ("default", "gemini-pro", "nvidia", "openai", "claude"))
+                f"<b>Switch or add:</b> <code>/model &lt;model&gt;</code> (tested before it's saved). "
+                f"For a model hosted by another company, put the provider first, e.g. "
+                f"<code>/model nvidia:moonshotai/kimi-k3.1-pro</code>.\n"
+                f"<b>Browse free models:</b> <code>/model free</code> (tap one to switch).\n\n"
+                f"<b>Your models</b> (tap to copy):\n"
+                + "\n".join(f"• <code>/model {html.escape(m)}</code>" for m in saved_models() + ["default"])
                 + "\n\n<i>Or just ask: 'Switch model to nvidia'</i>"
             ), parse_mode="HTML")
             return
+        bot.send_chat_action(message.chat.id, "typing")  # the test call can take a few seconds
         bot.reply_to(message, switch_llm_model(parts[1], parts[2] if len(parts) > 2 else None),
                      parse_mode="HTML")
+
+    @bot.callback_query_handler(func=lambda call: (call.data or "").startswith("model:"))
+    def _pick_model(call):
+        # Button taps bypass AuthMiddleware (it only sees messages), so check here.
+        if call.from_user.id != config.TELEGRAM_ALLOWED_USER_ID:
+            bot.answer_callback_query(call.id, "Unauthorized.")
+            return
+        model = pick_model_button(call.data)
+        if model is None:
+            bot.answer_callback_query(call.id, "" if call.data == "model:header" else
+                                      "This list is out of date. Send /model free again.")
+            return
+        bot.answer_callback_query(call.id, f"Testing {model}…")
+        chat_id, message_id = call.message.chat.id, call.message.message_id
+        bot.edit_message_text(f"⏳ Testing <code>{html.escape(model)}</code>…", chat_id, message_id, parse_mode="HTML")
+        bot.edit_message_text(switch_llm_model(model), chat_id, message_id, parse_mode="HTML")
 
     @command("status")
     def _status(message):

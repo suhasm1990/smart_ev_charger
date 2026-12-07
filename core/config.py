@@ -164,6 +164,8 @@ NVIDIA_API_KEY    = _env("NVIDIA_API_KEY")
 OPENAI_API_KEY    = _env("OPENAI_API_KEY")
 ANTHROPIC_API_KEY = _env("ANTHROPIC_API_KEY")
 GEMINI_API_KEY    = _env("GEMINI_API_KEY")
+OPENROUTER_API_KEY = _env("OPENROUTER_API_KEY")
+GROQ_API_KEY      = _env("GROQ_API_KEY")
 
 # ── Paths ───────────────────────────────────────────────────────────────────
 DYNAMIC_CONFIG_FILE = _env("DYNAMIC_CONFIG_FILE", "logs/config_dynamic.json")
@@ -215,6 +217,7 @@ DYNAMIC_CONFIG_SCHEMA: dict[str, tuple[type, str]] = {
     "HOUSE_ALWAYS_ON_KW":            (float, "0.15"),
     "LLM_PROVIDER":                  (str,   ""),  # empty -> inferred from LLM_MODEL
     "LLM_MODEL":                     (_llm_model, ""),  # empty -> DEFAULT_LLM_MODEL
+    "LLM_SAVED_MODELS":              (str,   ""),  # comma list of models added from Telegram, newest first
 }
 
 # Statically declared so linters and readers can see every dynamic key; the
@@ -231,6 +234,7 @@ MANUAL_GUARD_STOP_BATTERY_PCT = None
 MANUAL_GUARD_STOP_TIME        = None
 GATEWAY_GRID_READ_PCT         = _env_float("GATEWAY_GRID_READ_PCT", "35")
 HOUSE_ALWAYS_ON_KW            = _env_float("HOUSE_ALWAYS_ON_KW", "0.15")
+LLM_SAVED_MODELS              = _env("LLM_SAVED_MODELS")
 
 # Guards every read-modify-write of the dynamic keys above. Static env-derived
 # keys are written once at import and need no locking.
@@ -255,6 +259,7 @@ class ConfigSnapshot:
     HOUSE_ALWAYS_ON_KW: float
     LLM_PROVIDER: str
     LLM_MODEL: str
+    LLM_SAVED_MODELS: str
 
 
 def snapshot() -> ConfigSnapshot:
