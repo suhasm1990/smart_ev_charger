@@ -182,7 +182,7 @@ def get_tou_schedule() -> str:
         "night_blackout_window": f"{config.NIGHT_BLACKOUT_START_HOUR}:00 - {config.NIGHT_BLACKOUT_END_HOUR}:00",
         "night_blackout_description":
             f"No EV charging between {config.NIGHT_BLACKOUT_START_HOUR}:00 and "
-            f"{config.NIGHT_BLACKOUT_END_HOUR}:00 on weekdays",
+            f"{config.NIGHT_BLACKOUT_END_HOUR}:00 on weekdays (not on utility holidays)",
     })
 
 

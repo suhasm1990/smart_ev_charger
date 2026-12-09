@@ -42,6 +42,11 @@ def is_weekend(now: datetime) -> bool:
     return now.weekday() >= 5
 
 
+def is_off_peak_day(now: datetime) -> bool:
+    """Weekends and utility holidays are off-peak all day."""
+    return is_weekend(now) or is_utility_holiday(now.date())
+
+
 def _nth_weekday(year: int, month: int, weekday: int, n: int) -> date:
     """The n-th given weekday (0=Mon) of a month, e.g. the 3rd Monday of February."""
     first = date(year, month, 1)
@@ -79,7 +84,7 @@ def is_utility_holiday(day: date) -> bool:
 
 
 def get_tou_period(now: datetime) -> str:
-    if is_weekend(now) or is_utility_holiday(now.date()):
+    if is_off_peak_day(now):
         return "off_peak"
     hour = now.hour
     if ON_PEAK_HOURS[0] <= hour < ON_PEAK_HOURS[1]:

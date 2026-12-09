@@ -7,7 +7,7 @@ from datetime import datetime
 
 from core import config
 from core.state import StateSnapshot, state
-from core.tou import is_cheapest_period, is_in_night_blackout, is_weekend
+from core.tou import is_cheapest_period, is_in_night_blackout, is_off_peak_day
 from reporting.logger import log_decision
 
 
@@ -48,7 +48,7 @@ def evaluate(stats: dict, now: datetime) -> tuple[str, str]:
             return _stop("Car was unplugged", f"Unplugged | battery={battery_pct}%")
         return "hold", "Car is unplugged"
 
-    if is_in_night_blackout(now) and not is_weekend(now):
+    if is_in_night_blackout(now) and not is_off_peak_day(now):
         reason = f"Night blackout window ({cfg.NIGHT_BLACKOUT_START_HOUR}:00–{cfg.NIGHT_BLACKOUT_END_HOUR}:00)"
         if charging:
             return _stop(reason, f"Night blackout | battery={battery_pct}%")

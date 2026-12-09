@@ -110,6 +110,22 @@ class TestPureDecision(unittest.TestCase):
         self.assertEqual(started, [])
         self.assertEqual(state.charger_state, state.State.IDLE)
 
+    def test_status_outage_is_not_read_as_an_unplug(self):
+        """A failed status read keeps an active session going instead of logging 'Car was unplugged'."""
+        session_start = datetime.now(config.TZ) - timedelta(minutes=45)
+        self.mock.install(powerwall(battery_pct=80.0), charger(charging=True, session_start=session_start))
+        main.run_cycle()  # adopt the live session
+
+        def broken_status():
+            raise RuntimeError("timeout")
+        self.mock._patch(main, "get_charger_status", broken_status)
+        stopped = []
+        self.mock._patch(main, "stop_charger", lambda: stopped.append(True))
+
+        main.run_cycle()
+        self.assertEqual(stopped, [])
+        self.assertEqual(state.charger_state, state.State.CHARGING)
+
     def test_successful_start_records_the_session(self):
         self.mock.install(powerwall(battery_pct=80.0), charger())
         main.run_cycle()
@@ -210,6 +226,13 @@ class TestNetZeroRobustness(unittest.TestCase):
         del payload["live_status"]["grid_power"]
         with mock.patch.object(netzero._session, "get", return_value=self._response(payload)):
             with self.assertRaisesRegex(ValueError, "grid_power"):
+                netzero.get_powerwall_stats()
+
+    def test_missing_battery_percent_raises_instead_of_reading_zero(self):
+        payload = self._live()
+        del payload["live_status"]["percentage_charged"]
+        with mock.patch.object(netzero._session, "get", return_value=self._response(payload)):
+            with self.assertRaisesRegex(ValueError, "percentage_charged"):
                 netzero.get_powerwall_stats()
 
     def test_zero_home_load_does_not_divide_by_zero(self):
