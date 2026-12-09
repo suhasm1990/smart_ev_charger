@@ -9,8 +9,9 @@ Every 15 minutes it reads the Powerwall (Tesla Fleet API, or NetZero as the fall
 
 - **Starts** charging inside today's **charge window** when the Powerwall is at or above the **start %**.
 - **Stops** when the Powerwall drops below the **stop %** or the window ends. Solar readings don't start or stop it.
-- **Never** charges below the 15% critical reserve, when the Powerwall is off-grid or in storm mode, or in a
-  weekday night blackout if you set one (the planner clears it each morning).
+- **Never** charges when the Powerwall is off-grid or in storm mode. Automation also never charges below the 15%
+  critical reserve, or in a weekday night blackout if you set one (not on utility holidays; the planner clears
+  it each morning). A manual start (`/full`, *"charge at 32A"*) stops only at the guard % or stop time you give it.
 
 At **07:00** (or on `/plan`) an AI planner sets the window and the start/stop %. It uses the last 7 days'
 hourly solar, the Powerwall's current level, evening needs and today's rates. The window is kept between 06:00
@@ -114,6 +115,14 @@ with the code default model, or `gemini-3.8-flash` when the default is already t
 
 Google Sheets also holds **Telemetry** (~62 days of 15-minute readings) and **System Logs** (last 500 events).
 Telemetry is also written to `logs/charger_log.csv`, which is used when Sheets is unreachable.
+
+## Troubleshooting
+
+| Telegram warning | Fix |
+| :--- | :--- |
+| ⚠️ Tesla sign-in needed | Tesla rejected the stored refresh token. Run `python tools/tesla_fleet_check.py login`, put the new `TESLA_REFRESH_TOKEN` in `.env` and redeploy with `./deploy_nas.sh`. NetZero covers live data meanwhile, if set. |
+| ChargePoint login fails | Usually an expired Coulomb token (a `FORBIDDEN` on every login has also been ChargePoint blocking the library; see `services/chargepoint.py`): sign in at driver.chargepoint.com in a browser, copy the `coulomb_sess` cookie into `CHARGEPOINT_COULOMB_TOKEN` and redeploy. Starts are skipped while the charger can't be read. |
+| Settings or telemetry not saved to Sheets | Sheets was unreachable or over quota. The charger keeps running on `.env` values and `logs/charger_log.csv`, and syncs again on its own. Check that the service account still has edit access to the sheet. |
 
 ## Code map
 

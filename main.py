@@ -180,7 +180,10 @@ def _protective_stop(stats: dict, now: datetime) -> bool:
 
 
 def _session_summary(cp_status: dict, minutes: float) -> str:
-    """"95 min · 6.3 kWh · ~22 mi" from the charger's own meter (time only if it reported none)."""
+    """Session line such as '95 min · 6.3 kWh · ~22 mi', from the charger's own meter.
+
+    Shows only the minutes when the charger reported no energy.
+    """
     kwh = cp_status.get("energy_kwh") or 0.0
     if not kwh:
         return f"{minutes:.0f} min"

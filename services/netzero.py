@@ -64,7 +64,7 @@ def build_stats(live: dict, now: datetime = None, source: str = "NetZero") -> di
     NetZero relays Tesla's own live_status, and the Fleet API returns the same
     field names, so both sources share this mapping.
     """
-    missing = [k for k in ("solar_power", "load_power", "grid_power", "battery_power") if k not in live]
+    missing = [k for k in ("solar_power", "load_power", "grid_power", "battery_power", "percentage_charged") if k not in live]
     if missing:
         raise ValueError(f"{source} live_status is missing fields: {', '.join(missing)}")
 
@@ -85,7 +85,7 @@ def build_stats(live: dict, now: datetime = None, source: str = "NetZero") -> di
         battery_activity, battery_flow_desc = "idle", "idle (0.0 kW)"
 
     stats = {
-        "battery_pct":        round(live.get("percentage_charged") or 0, 1),
+        "battery_pct":        round(live["percentage_charged"], 1),
         "solar_kw":           solar_kw,
         "home_kw":            home_kw,
         "grid_kw":            grid_kw,

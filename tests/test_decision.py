@@ -16,6 +16,7 @@ from core.decision import evaluate, is_in_charge_window
 WEDNESDAY_NOON = datetime(2026, 8, 26, 12, 0, tzinfo=config.TZ)
 WEDNESDAY_23H = datetime(2026, 8, 26, 23, 0, tzinfo=config.TZ)
 SATURDAY_23H = datetime(2026, 8, 29, 23, 0, tzinfo=config.TZ)
+LABOR_DAY_23H = datetime(2026, 9, 7, 23, 0, tzinfo=config.TZ)  # a Monday
 
 
 def stats(battery_pct=50.0, plugged_in=True, solar_kw=4.0, surplus_kw=3.0, goal_night_kwh=0.0):
@@ -82,6 +83,10 @@ class TestNightBlackout(DecisionCase):
 
     def test_weekend_night_is_exempt(self):
         action, _ = evaluate(stats(80.0), SATURDAY_23H)
+        self.assertEqual(action, "start")
+
+    def test_utility_holiday_night_is_exempt(self):
+        action, _ = evaluate(stats(80.0), LABOR_DAY_23H)
         self.assertEqual(action, "start")
 
 

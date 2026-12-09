@@ -523,7 +523,7 @@ function renderRates(d) {
     <div class="legend" style="margin-top:10px">${periods.map((k) => `<span><i class="key" style="background:${RATE_COLOR[k]}"></i>${TOU[k]} ${fmt(tou.find((t) => t.period === k).rate * 100, 1)}¢</span>`).join("")}</div>
     <div class="label" style="margin-top:14px">When the car may charge</div>
     <div class="band">${band(charge, "var(--car)")}${band(windowSpan(set.blackout[0], set.blackout[1]), "var(--critical)")}</div>
-    <div class="legend"><span><i class="key" style="background:var(--car)"></i>Charge window</span>${set.blackout[0] !== set.blackout[1] ? `<span><i class="key" style="background:var(--critical)"></i>Peak blackout (weekdays)</span>` : ""}</div>`;
+    <div class="legend"><span><i class="key" style="background:var(--car)"></i>Charge window</span>${set.blackout[0] !== set.blackout[1] ? `<span><i class="key" style="background:var(--critical)"></i>Peak blackout (weekdays, not holidays)</span>` : ""}</div>`;
 }
 
 /* ── Today ──────────────────────────────────────────────────────────────── */
@@ -609,7 +609,7 @@ function renderSessions(d) {
 function renderSettings(d) {
   const s = d.settings, pw = d.powerwall, st = d.status;
   const chargeWindow = s.charge_window[0] === 0 && s.charge_window[1] === 24 ? "Any time" : hourRange(s.charge_window[0], s.charge_window[1]);
-  const blackout = s.blackout[0] === s.blackout[1] ? "Off" : hourRange(s.blackout[0], s.blackout[1]) + " weekdays";
+  const blackout = s.blackout[0] === s.blackout[1] ? "Off" : hourRange(s.blackout[0], s.blackout[1]) + " weekdays, not holidays";
   const rows = [
     ["Start charging at", fmt(pw.start_pct, 0) + "% Powerwall"],
     ["Stop charging at", fmt(pw.stop_pct, 0) + "% Powerwall"],
