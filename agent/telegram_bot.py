@@ -731,6 +731,8 @@ def status_text() -> str:
     if s["is_charging"]:
         car = (f"Charging at {s['amperage_limit']}A · {s['session_duration_minutes']:.0f} min · "
                f"{s['cp_session_energy_kwh']:.1f} kWh · ~{s['cp_miles_added']:.0f} mi")
+    elif s["charging_status"] == "FULLY_CHARGED":
+        car = "Plugged in, fully charged"
     else:
         car = "Plugged in, not charging" if s["is_plugged_in"] else "Unplugged"
     battery = "–" if s["battery_pct"] is None else f"{s['battery_pct']}% ({s['battery_activity']})"

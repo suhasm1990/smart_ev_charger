@@ -48,6 +48,9 @@ def evaluate(stats: dict, now: datetime) -> tuple[str, str]:
             return _stop("Car was unplugged", f"Unplugged | battery={battery_pct}%")
         return "hold", "Car is unplugged"
 
+    if stats.get("car_full"):
+        return "hold", "Car is fully charged"
+
     if is_in_night_blackout(now) and not is_off_peak_day(now):
         reason = f"Night blackout window ({cfg.NIGHT_BLACKOUT_START_HOUR}:00–{cfg.NIGHT_BLACKOUT_END_HOUR}:00)"
         if charging:
