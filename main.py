@@ -38,6 +38,7 @@ from services import (
     get_charger_status,
     get_last_session_kwh,
     get_powerwall_stats,
+    set_charger_amperage_limit,
     sheets_db,
     start_charger,
     stop_and_restore_defaults,
@@ -191,6 +192,26 @@ def _session_summary(cp_status: dict, minutes: float) -> str:
     return f"{minutes:.0f} min · {kwh:.1f} kWh · ~{miles:.0f} mi"
 
 
+def _end_full_charge(cp_status: dict):
+    """Closes a session the car ended by filling up, and reports it.
+
+    The car stays plugged in, so no stop is sent: ChargePoint keeps the session
+    as fully charged until unplugged, which also keeps auto mode from restarting.
+    """
+    message = f"🔋 <b>Car fully charged</b>\nSession: {_session_summary(cp_status, get_session_minutes())}"
+    state.end_session("Car fully charged")
+    if config.MANUAL_MODE_OVERRIDE == "manual":
+        config.update(MANUAL_MODE_OVERRIDE="auto")
+        state.clear_manual_guards()
+        try:
+            set_charger_amperage_limit(config.DEFAULT_CHARGER_AMPERAGE)
+        except Exception as e:
+            log_chargepoint.warning(f"Could not restore default amperage: {e}")
+        message += "\nReturned to <b>Auto mode</b>."
+    log_chargepoint.info(f"CAR FULLY CHARGED | {message}")
+    notify(message)
+
+
 def _touch_heartbeat():
     """Records a completed cycle for the container healthcheck.
 
@@ -217,6 +238,9 @@ def run_cycle():
             cp_status = get_charger_status()
             stats["is_plugged_in"] = cp_status.get("is_plugged_in", False)
             stats["cp_session_energy_kwh"] = cp_status.get("energy_kwh", 0.0)
+            stats["car_full"] = cp_status.get("charging_status") == "FULLY_CHARGED"
+            if stats["car_full"] and state.charger_state == state.State.CHARGING:
+                _end_full_charge(cp_status)
             _sync_with_hardware(cp_status, now)
         except Exception as e:
             log_chargepoint.warning(f"Failed to get charger status: {e}")

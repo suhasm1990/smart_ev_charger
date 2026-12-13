@@ -175,8 +175,16 @@ async def _get_charger_status() -> dict:
             except Exception as e:
                 log_chargepoint.warning(f"Error fetching active session details: {_clean_error(e)}")
 
+        # A full car keeps its session open until unplugged, so the session's own
+        # state is the only sign that it stopped drawing power.
+        if getattr(user_status, "state", None) == "fully_charged":
+            charging_status = "FULLY_CHARGED"
+        elif home.charging_status == "CHARGING" or user_status:
+            charging_status = "CHARGING"
+        else:
+            charging_status = home.charging_status
         return {
-            "charging_status": "CHARGING" if (home.charging_status == "CHARGING" or user_status) else home.charging_status,
+            "charging_status": charging_status,
             "is_plugged_in": home.is_plugged_in,
             "is_connected": home.is_connected,
             "amperage_limit": home.amperage_limit,
