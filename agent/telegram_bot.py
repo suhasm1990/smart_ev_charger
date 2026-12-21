@@ -484,6 +484,21 @@ def start_charging(amperage: int = 20, stop_battery_pct: float = None,
             f"Switched to Manual override.")
 
 
+def charge_full() -> str:
+    """/full: charges at max power and restarts the manual-mode timer from now."""
+    s = state.snapshot()
+    if (s.manual_mode_set_at and s.charger_state == state.State.CHARGING
+            and s.active_amperage == config.MAX_CHARGER_AMPERAGE):
+        reply = f"⚡ Already charging at max power ({s.active_amperage}A)."
+    else:
+        reply = start_charging(config.MAX_CHARGER_AMPERAGE)
+        if reply.startswith("Error"):
+            return reply
+    now = datetime.now(config.TZ)
+    state.manual_mode_set_at = now
+    return f"{reply}\nManual mode runs until {manual_reset_at(now):%a %H:%M}; /stop or /auto to end it."
+
+
 def stop_charging() -> str:
     """Immediately forces the charger to stop charging."""
     try:
@@ -982,14 +997,7 @@ def _bot_polling_loop():
 
     @command("full", "max")
     def _full(message):
-        s = state.snapshot()
-        if (s.manual_mode_set_at and s.charger_state == state.State.CHARGING
-                and s.active_amperage == config.MAX_CHARGER_AMPERAGE):
-            until = manual_reset_at(s.manual_mode_set_at)
-            bot.reply_to(message, f"⚡ Already charging at max power ({s.active_amperage}A). "
-                                  f"Manual mode runs until {until:%a %H:%M}; /stop or /auto to end it.")
-            return
-        bot.reply_to(message, html.escape(start_charging(config.MAX_CHARGER_AMPERAGE)))
+        bot.reply_to(message, html.escape(charge_full()))
 
     @command("stop")
     def _stop(message):
