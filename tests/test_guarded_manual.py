@@ -28,6 +28,22 @@ class TestManualGuardrails(unittest.TestCase):
         self.assertEqual(state.active_amperage, 32)
         self.assertEqual(config.MANUAL_MODE_OVERRIDE, "manual")
 
+    def test_full_restarts_the_manual_timer(self):
+        self.mock.enter_manual()
+        state.active_amperage = config.MAX_CHARGER_AMPERAGE
+        state.manual_mode_set_at = datetime.now(config.TZ) - timedelta(hours=10)
+        result = telegram_bot.charge_full()
+        self.assertIn("Already charging at max power", result)
+        self.assertLess(datetime.now(config.TZ) - state.manual_mode_set_at, timedelta(minutes=1))
+        until = telegram_bot.manual_reset_at(state.manual_mode_set_at)
+        self.assertIn(f"Manual mode runs until {until:%a %H:%M}", result)
+
+    def test_full_starts_charging_with_an_end_time(self):
+        result = telegram_bot.charge_full()
+        self.assertIn("Success", result)
+        self.assertIn("Manual mode runs until", result)
+        self.assertEqual(state.active_amperage, config.MAX_CHARGER_AMPERAGE)
+
     def test_stop_charging_clears_guardrails(self):
         telegram_bot.start_charging(amperage=32, stop_battery_pct=30.0, stop_at_hour=16, duration_hours=2.0)
         self.assertIn("Success", telegram_bot.stop_charging())
