@@ -44,6 +44,7 @@ from services import (
     start_charger,
     stop_and_restore_defaults,
     stop_charger,
+    tesla_fleet,
 )
 
 CYCLE_TIMEOUT_SECONDS = 150.0
@@ -214,7 +215,9 @@ def _end_full_charge(cp_status: dict):
 
 
 def _ask_which_car(cp_status: dict, now: datetime):
-    """On a new plug-in, asks which car it is; it counts as the last car until answered.
+    """On a new plug-in, works out which car it is from the Tesla, or asks when the Tesla can't be read.
+
+    Either way the buttons correct it; unanswered, a question counts as the last car.
 
     A full car whose session is no longer full was swapped between two readings.
     """
@@ -222,9 +225,18 @@ def _ask_which_car(cp_status: dict, now: datetime):
     plug = "unplugged" if not cp_status["is_plugged_in"] else "full" if full else "plugged"
     last, state.last_plug = state.last_plug, plug
     if (last == "unplugged" and plug != "unplugged") or (last, plug) == ("full", "plugged"):
-        ts, car = int(now.timestamp()), cars.current_car()
+        ts, tesla = int(now.timestamp()), tesla_fleet.get_car(max_age_s=0)
+        if tesla:
+            car = "Model Y" if tesla["plugged_in"] else "Prologue"
+            text = f"🔌 <b>{car} plugged in</b>"
+            if tesla["plugged_in"]:
+                text += f"\nBattery {tesla['battery_pct']}% · limit {tesla['limit_pct']}%"
+            text += "\nWrong car? Tap the right one."
+        else:
+            car = cars.current_car()
+            text = f"🔌 <b>Which car is plugged in?</b>\nCounting it as the <b>{car}</b> until you tap."
         cars.set_car(ts, car)
-        notify(f"🔌 <b>Which car is plugged in?</b>\nCounting it as the <b>{car}</b> until you tap.",
+        notify(text,
                buttons=[(name, f"car:{ts}:{name}") for name in cars.CARS])
 
 
@@ -258,6 +270,8 @@ def run_cycle():
             if stats["car_full"] and state.charger_state == state.State.CHARGING:
                 _end_full_charge(cp_status)
             _ask_which_car(cp_status, now)
+            if cp_status["charging_status"] == "CHARGING" and cars.current_car() == "Model Y":
+                tesla_fleet.get_car()  # keeps the battery level on the dashboard current
             _sync_with_hardware(cp_status, now)
         except Exception as e:
             log_chargepoint.warning(f"Failed to get charger status: {e}")

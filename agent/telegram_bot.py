@@ -31,6 +31,7 @@ from reporting.csv_logger import get_monthly_billing_data, get_recent_sessions, 
 from reporting.logger import log, tail_lines
 from reporting.notifications import notify, strip_html
 from reporting.report_generator import generate_monthly_report_image
+from services import tesla_fleet
 from services.chargepoint import get_charger_status as get_cp_status
 from services.chargepoint import set_charger_amperage_limit, start_charger
 from services.charger_ops import stop_and_restore_defaults
@@ -71,7 +72,7 @@ def _goal_summary() -> str:
 
 
 def get_system_status() -> str:
-    """Gets the current EV charger state, battery percentage, solar generation, house usage, current grid import, and active thresholds."""
+    """Gets the current EV charger state, the Model Y's battery, range and charge limit, battery percentage, solar generation, house usage, current grid import, and active thresholds."""
     try:
         pw = get_powerwall_stats()
     except Exception as e:
@@ -112,6 +113,7 @@ def get_system_status() -> str:
         "cp_charging_power_kw": cp.get("power_kw", 0.0),
         "cp_miles_added": round(cars.miles(cars.current_car(), cp.get("energy_kwh", 0.0)), 1),
         "car": cars.current_car(),
+        "model_y": tesla_fleet.get_car(),
         "default_amperage": config.DEFAULT_CHARGER_AMPERAGE,
         "max_amperage": config.MAX_CHARGER_AMPERAGE,
         "config_battery_start_pct": config.BATTERY_START_PCT,
@@ -784,6 +786,25 @@ def send_monthly_telegram_report(period: str = "last_month"):
         log.error(f"Failed to send the monthly report to Telegram: {e}")
 
 
+def _model_y_text(tesla: dict) -> str:
+    return (f"Model Y {tesla['battery_pct']}% · limit {tesla['limit_pct']}% · ~{tesla['range_miles']} mi"
+            f" (as of {datetime.fromisoformat(tesla['as_of']):%a %-I:%M %p})")
+
+
+def car_text() -> str:
+    """The /car message: which car is on the charger, and the Model Y's battery or how to allow reading it."""
+    text = f"🚗 On the charger: <b>{cars.current_car()}</b>. Tap to change."
+    # Right after the owner allows access, /car must see it at once.
+    tesla = tesla_fleet.get_car(0 if tesla_fleet.car_access_denied else tesla_fleet.CAR_MAX_AGE_S)
+    if tesla:
+        text += f"\n🔋 {_model_y_text(tesla)}"
+    elif tesla_fleet.car_access_denied:
+        text += (f"\n\nTo recognise the Model Y by itself, "
+                 f"<a href=\"{html.escape(tesla_fleet.car_access_url())}\">let this app read your Tesla</a>, then send "
+                 f"/car again. A \"not found\" page after you approve is normal.")
+    return text
+
+
 def status_text() -> str:
     """A compact live status card built without the AI model, so it works when the model is down."""
     s = json.loads(get_system_status())
@@ -810,6 +831,8 @@ def status_text() -> str:
         f"start ≥{config.BATTERY_START_PCT:g}% · stop &lt;{config.BATTERY_STOP_PCT:g}%",
         f"💲 {get_tou_period(now).replace('_', '-')} ${get_tou_rate(now):.3f}/kWh",
     ]
+    if s["model_y"]:
+        lines.insert(2, f"🔋 {_model_y_text(s['model_y'])}")
     if s["miles_goal"] != "none":
         lines.append(f"🎯 {html.escape(s['miles_goal'])}")
     if s["manual_guard_stop_battery_pct"] is not None or state.manual_guard_stop_time:
@@ -1044,7 +1067,7 @@ def _bot_polling_loop():
 
     @command("car")
     def _car(message):
-        bot.reply_to(message, f"🚗 On the charger: <b>{cars.current_car()}</b>. Tap to change.", parse_mode="HTML",
+        bot.reply_to(message, car_text(), parse_mode="HTML",
                      reply_markup=car_buttons(_current_plug_in()))
 
     @bot.callback_query_handler(func=lambda call: (call.data or "").startswith("car:"))

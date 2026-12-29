@@ -42,6 +42,7 @@ NETZERO_BASE_URL  = _env("NETZERO_BASE_URL", "https://api.netzero.energy/api/v1"
 TESLA_CLIENT_ID      = _env("TESLA_CLIENT_ID")  # TESLA_CLIENT_SECRET is only needed by tools/tesla_fleet_check.py
 TESLA_REFRESH_TOKEN  = _env("TESLA_REFRESH_TOKEN")
 TESLA_ENERGY_SITE_ID = _env("TESLA_ENERGY_SITE_ID")
+TESLA_REDIRECT_URI   = _env("TESLA_REDIRECT_URI", "https://suhasm1990.github.io/callback")
 TESLA_API_BASE       = _env("TESLA_API_BASE", "https://fleet-api.prd.na.vn.cloud.tesla.com")
 TESLA_TOKEN_FILE     = _env("TESLA_TOKEN_FILE", "logs/tesla_fleet.json")
 # v2: export taken from total_grid_energy_exported; a new name makes the NAS re-fetch once.

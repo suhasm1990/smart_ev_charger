@@ -464,6 +464,7 @@ function renderEV(d) {
   } else {
     html += `<div class="headline">No charging sessions in the last 30 days</div>`;
   }
+  if (ev.model_y) html += `<div class="note">Model Y battery <b>${fmt(ev.model_y.battery_pct, 0)}%</b> (limit ${fmt(ev.model_y.limit_pct, 0)}%), ~${fmt(ev.model_y.range_miles, 0)} mi, as of ${when(ev.model_y.as_of)}.</div>`;
   if (ev.goal) html += `<div class="note">🎯 Miles goal: ${esc(ev.goal)}.</div>`;
   $("ev-body").innerHTML = html;
 }

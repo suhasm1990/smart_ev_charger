@@ -13,6 +13,7 @@ from core import cars, config, state
 from core import goal as charge_goal
 from core.tou import calculate_mid_bill_components, get_tou_period, get_tou_rate, is_in_night_blackout, provider_label
 from reporting import csv_logger
+from services import tesla_fleet
 
 _TOU_KEYS = ("on_peak", "partial_peak", "off_peak")
 _TOU_NAMES = {"on_peak": "On-peak", "partial_peak": "Partial-peak", "off_peak": "Off-peak"}
@@ -253,6 +254,7 @@ def get_dashboard_data() -> dict:
         },
         "ev": {
             "car": cars.current_car(),
+            "model_y": tesla_fleet.last_car(),
             "charging": charging,
             "plugged_in": cp.get("is_plugged_in") if cp else None,
             "connected": cp.get("is_connected") if cp else None,

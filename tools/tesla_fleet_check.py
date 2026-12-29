@@ -37,7 +37,7 @@ import requests
 AUTH_URL = "https://auth.tesla.com/oauth2/v3/authorize"
 TOKEN_URL = "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token"
 API_BASE = os.environ.get("TESLA_API_BASE", "https://fleet-api.prd.na.vn.cloud.tesla.com")
-SCOPES = "openid offline_access energy_device_data"
+SCOPES = "openid offline_access energy_device_data vehicle_device_data"
 TZ_NAME = os.environ.get("TZ_NAME", "America/Los_Angeles")
 
 HOME = Path(os.environ.get("TESLA_FLEET_HOME", Path.home() / ".tesla_fleet"))

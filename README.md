@@ -26,6 +26,13 @@ Until you answer, it counts as the last car. A late or corrected answer also fix
 the weekly report and the dashboard show energy, miles and cost per car, and a miles goal only counts, and only
 charges at night, the car it was set for. Everything before the first recorded plug-in counts as the Prologue.
 
+**Reading the Model Y.** Once allowed, the app asks the Tesla Fleet API at each plug-in whether the Model Y is the car
+connected, so the buttons are only for corrections, and shows its battery, limit and range in `/status`, `/car` and the
+dashboard. To allow it: enable the *Vehicle Information* scope for the app at developer.tesla.com, send `/car`, open
+its link and approve, then send `/car` again. The stored Tesla token picks up the new access, so no rebuild is needed.
+The car is never woken, its location is not read, and it is read at most every 30 minutes plus once per plug-in; car
+reads stop at 80% of `TESLA_MONTHLY_CALL_BUDGET` so the Powerwall comes first.
+
 ## Quick start
 
 Needs Python 3.13+ (the image uses 3.14), a NetZero API token, a ChargePoint account, a Telegram bot token and
