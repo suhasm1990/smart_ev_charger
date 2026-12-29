@@ -63,7 +63,7 @@ class TestCarLog(CarTestCase):
         cars.set_car(_ts(13), "Model Y")
         first, second = csv_logger.sessions_between(NOW.date(), NOW.date())
         self.assertEqual((first["car"], second["car"]), ("Prologue", "Model Y"))
-        self.assertEqual(first["miles_added"], round(10 * config.EV_MILES_PER_KWH, 1))
+        self.assertEqual(first["miles_added"], round(10 * config.PROLOGUE_MILES_PER_KWH, 1))
         self.assertEqual(second["miles_added"], round(20 * config.MODEL_Y_MILES_PER_KWH, 1))
 
         day = csv_logger.get_daily_charging_cost("2026-12-28")
@@ -88,14 +88,14 @@ class TestCarLog(CarTestCase):
             dt.now.return_value = NOW
             text = weekly_report.weekly_report_text("this_week")
         self.assertIn("<b>Model Y</b>: 20.0 kWh · ~73 mi", text)
-        self.assertIn("<b>Prologue</b>: 10.0 kWh · ~35 mi", text)
+        self.assertIn("<b>Prologue</b>: 10.0 kWh · ~28 mi", text)
 
     def test_dashboard_month_is_split_by_car(self):
         cars.set_car(_ts(13), "Model Y")
         with mock.patch.object(csv_logger, "metered_daily_totals", return_value={}):
             car = dashboard_data._month(NOW)["car"]
         self.assertEqual(car["by_car"]["Model Y"]["kwh"], 20.0)
-        self.assertEqual(car["miles"], round(20 * config.MODEL_Y_MILES_PER_KWH + 10 * config.EV_MILES_PER_KWH))
+        self.assertEqual(car["miles"], round(20 * config.MODEL_Y_MILES_PER_KWH + 10 * config.PROLOGUE_MILES_PER_KWH))
 
 
 class TestPlugInQuestion(CarTestCase):

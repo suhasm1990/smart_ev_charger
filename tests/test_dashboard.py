@@ -62,7 +62,7 @@ class TestDashboardData(DashboardTestCase):
 
         session = dashboard_data.get_dashboard_data()["ev"]["session"]
         self.assertEqual(session["energy_kwh"], 5.1)
-        self.assertEqual(session["miles"], 18.0)
+        self.assertEqual(session["miles"], 14.3)
         self.assertEqual(session["amperage"], 32)
         self.assertAlmostEqual(session["minutes"], 40, delta=1)
 
@@ -95,7 +95,7 @@ class TestRecentSessionEnergy(DashboardTestCase):
         session = csv_logger.get_recent_sessions(limit=1)[0]
         # Seeded charging runs 10:00-15:00: 20 logged intervals at 20 A x 240 V = 24 kWh
         self.assertAlmostEqual(session["energy_kwh"], 24.0, places=2)
-        self.assertAlmostEqual(session["miles_added"], round(24.0 * config.EV_MILES_PER_KWH, 1))
+        self.assertAlmostEqual(session["miles_added"], round(24.0 * config.PROLOGUE_MILES_PER_KWH, 1))
 
     def test_metered_energy_wins_over_estimate(self):
         for row in self.rows:

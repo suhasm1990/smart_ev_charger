@@ -138,12 +138,12 @@ class TestMilesGoal(unittest.TestCase):
 
     def test_night_need_is_what_solar_leaves_uncovered(self):
         goal = charge_goal.set_goal(100, self.NOW.replace(hour=23, minute=59) + timedelta(days=1), self.NOW)
-        remaining = charge_goal.progress(goal)["remaining_kwh"]  # 100 mi / 3.53 mi/kWh = 28.33 kWh
-        self.assertAlmostEqual(charge_goal.night_kwh_needed(self.NOW, goal, remaining), 22.33, places=1)
+        remaining = charge_goal.progress(goal)["remaining_kwh"]  # 100 mi / 2.8 mi/kWh = 35.71 kWh
+        self.assertAlmostEqual(charge_goal.night_kwh_needed(self.NOW, goal, remaining), 29.71, places=1)
 
     def test_cycle_clears_a_met_goal_and_notifies(self):
         charge_goal.set_goal(10, self.NOW + timedelta(days=1), self.NOW)
-        self.added_kwh = 5.0  # 17.6 miles >= 10
+        self.added_kwh = 5.0  # 14 miles >= 10
         self.assertEqual(main._goal_night_kwh(self.NOW), 0.0)
         self.assertNotIn("CHARGE_GOAL", self.store)
         self.assertIn("Miles goal reached", self.notes[0])

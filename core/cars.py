@@ -15,7 +15,7 @@ from reporting.logger import log
 
 SETTINGS_KEY = "CAR_LOG"
 # Car -> its runtime setting for miles per kWh.
-CARS = {"Model Y": "MODEL_Y_MILES_PER_KWH", "Prologue": "EV_MILES_PER_KWH"}
+CARS = {"Model Y": "MODEL_Y_MILES_PER_KWH", "Prologue": "PROLOGUE_MILES_PER_KWH"}
 FIRST_CAR = "Prologue"  # everything charged before the first recorded plug-in
 _KEPT = 300  # plug-ins; Telemetry holds about 62 days
 
