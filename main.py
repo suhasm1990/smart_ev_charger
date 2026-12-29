@@ -22,7 +22,6 @@ from core import (
     state,
 )
 from core import goal as charge_goal
-from core.tou import is_cheapest_period
 from dashboard import record_live, start_dashboard_server
 from reporting import (
     energy_history,
@@ -339,7 +338,7 @@ def run_cycle():
             _touch_heartbeat()
             return
 
-        stats["goal_night_kwh"] = _goal_night_kwh(now, stats.get("is_plugged_in", True), stats["battery_pct"])
+        stats["goal_night_kwh"] = _goal_night_kwh(now, plugged_in=stats.get("is_plugged_in", True))
         action, reason = evaluate(stats, now)
         if action == "start" and not cp_status:
             action, reason = "hold", "ChargePoint unreachable, so the plug state is unknown"
@@ -405,7 +404,7 @@ def run_cycle():
         _note_api_failure(f"Encountered repeated cycle errors ({type(e).__name__})")
 
 
-def _goal_night_kwh(now: datetime, plugged_in: bool = True, powerwall_pct: float = 100.0) -> float:
+def _goal_night_kwh(now: datetime, plugged_in: bool = True) -> float:
     """Tracks the charging goal: clears it once met or expired, else returns the kWh
     it still needs beyond expected solar (which the decision may charge at night)."""
     try:
@@ -436,13 +435,7 @@ def _goal_night_kwh(now: datetime, plugged_in: bool = True, powerwall_pct: float
                    f"Already plugged in? Send /car.")
         if plugged_in and not car_ready:
             return 0.0  # never charge the other car at night for this goal
-        needed = charge_goal.night_kwh_needed(now, goal, prog["remaining_kwh"])
-        if (needed > 0 and plugged_in and is_cheapest_period(now) and powerwall_pct < config.BATTERY_STOP_PCT
-                and state.last_goal_pause_alert != goal["deadline"]):
-            state.last_goal_pause_alert = goal["deadline"]
-            notify(f"⏸ <b>Charging goal paused</b>\nThe Powerwall is at {powerwall_pct:.0f}%, below its "
-                   f"{config.BATTERY_STOP_PCT:g}% stop level. {summary}.\nSend /full to charge anyway.")
-        return needed
+        return charge_goal.night_kwh_needed(now, goal, prog["remaining_kwh"])
     except Exception as e:
         log.warning(f"Charging goal check failed: {e}")
         return 0.0

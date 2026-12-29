@@ -10,7 +10,7 @@ Every 15 minutes it reads the Powerwall (Tesla Fleet API, or NetZero as the fall
 - **Starts** charging inside today's **charge window** when the Powerwall is at or above the **start %**.
 - **Stops** when the Powerwall drops below the **stop %** or the window ends. Solar readings don't start or stop it.
 - **Never** charges when the Powerwall is off-grid or in storm mode. Automation also never charges below the 15%
-  critical reserve, or in a weekday night blackout if you set one (not on utility holidays; the planner clears
+  critical reserve (except for a goal, below), or in a weekday night blackout if you set one (not on utility holidays; the planner clears
   it each morning). A manual start (`/full`, *"charge at 32A"*) stops only at the guard % or stop time you give it.
 
 At **07:00** (or on `/plan`) an AI planner sets the window and the start/stop %. It uses the last 7 days'
@@ -21,8 +21,11 @@ and 17:00 (the start of on-peak).
 cheapest night rate. The goal clears itself when met or expired.
 
 **Battery goals** (*"Tesla to 80% by 7 AM"*): the same, but measured from the Model Y's own battery reading. The goal is
-a minimum: solar charging may continue up to the car's own charge limit, which also caps the goal. Goal charging at night
-pauses while the Powerwall is below its stop %; you are told once, and `/full` overrides it. One goal is active at a time.
+a minimum: solar charging may continue up to the car's own charge limit, which also caps the goal. One goal is active at a time.
+
+**Goals come before the Powerwall.** In the cheapest hours a goal charges at any Powerwall level, even below the stop % and
+the 15% reserve. The Powerwall then drains only to the backup reserve set in the Tesla app, and the grid supplies the
+rest. Off-grid, storm mode and a night blackout still stop it.
 
 **Evening Model Y check.** At 20:00 one reading is used to remind you to plug in if the battery is under 40% and unplugged,
 and to report a low-tire warning or a waiting software update (once each). Change it with *"remind me below 50% at 9 PM"*.

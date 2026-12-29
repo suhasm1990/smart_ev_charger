@@ -46,9 +46,9 @@ at {charger_kw} kW until the Powerwall falls below battery_stop_pct or the windo
 not start or stop it: whatever the charger draws beyond the current solar surplus comes from the Powerwall.
 • Once stopped at battery_stop_pct, it restarts only after the Powerwall refills to battery_start_pct.
 • The window must be daytime, {earliest}:00 at the earliest, ending by {latest_end}:00 (on-peak starts then).
-• Night charging happens only for a user's charging goal, only at the day's cheapest rate, and it also stops \
-below battery_stop_pct.
-• Charging always stops below the {low_reserve}% critical Powerwall reserve.
+• Night charging happens only for a user's charging goal, only at the day's cheapest rate, and it ignores \
+the window and both Powerwall limits.
+• Without a goal, charging always stops below the {low_reserve}% critical Powerwall reserve.
 
 Charging goal: {goal}
 
