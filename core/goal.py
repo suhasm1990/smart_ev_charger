@@ -8,7 +8,7 @@ before the deadline.
 import json
 from datetime import datetime, timedelta
 
-from core import config
+from core import cars, config
 from reporting.logger import log
 
 SETTINGS_KEY = "CHARGE_GOAL"
@@ -25,6 +25,7 @@ def get_goal() -> dict | None:
         goal = json.loads(raw)
         return {
             "miles": float(goal["miles"]),
+            "car": goal.get("car", cars.FIRST_CAR),
             "deadline": datetime.fromisoformat(goal["deadline"]),
             "set_at": datetime.fromisoformat(goal["set_at"]),
         }
@@ -33,7 +34,7 @@ def get_goal() -> dict | None:
         return None
 
 
-def set_goal(miles: float, deadline: datetime, now: datetime) -> dict:
+def set_goal(miles: float, deadline: datetime, now: datetime, car: str = cars.FIRST_CAR) -> dict:
     """Validates and stores a goal; raises ValueError with a user-facing reason."""
     if miles <= 0:
         raise ValueError("miles must be greater than zero")
@@ -42,10 +43,10 @@ def set_goal(miles: float, deadline: datetime, now: datetime) -> dict:
     if deadline - now > timedelta(days=MAX_GOAL_DAYS):
         raise ValueError(f"the deadline must be within {MAX_GOAL_DAYS} days")
     from services.sheets_db import save_charge_goal
-    payload = {"miles": miles, "deadline": deadline.isoformat(), "set_at": now.isoformat()}
+    payload = {"miles": miles, "car": car, "deadline": deadline.isoformat(), "set_at": now.isoformat()}
     if not save_charge_goal(json.dumps(payload)):
         raise ValueError("could not save the goal to Google Sheets")
-    return {"miles": miles, "deadline": deadline, "set_at": now}
+    return {"miles": miles, "car": car, "deadline": deadline, "set_at": now}
 
 
 def clear_goal() -> bool:
@@ -54,17 +55,18 @@ def clear_goal() -> bool:
 
 
 def progress(goal: dict) -> dict:
-    """kWh and miles target, added so far, and remaining."""
+    """kWh and miles target, added so far to the goal's car, and remaining."""
     from reporting.csv_logger import get_ev_kwh_since
-    target_kwh = goal["miles"] / config.EV_MILES_PER_KWH
-    added_kwh = get_ev_kwh_since(goal["set_at"])
+    car = goal["car"]
+    target_kwh = goal["miles"] / cars.miles(car, 1)
+    added_kwh = get_ev_kwh_since(goal["set_at"], car)
     remaining_kwh = max(0.0, target_kwh - added_kwh)
     return {
         "target_kwh": round(target_kwh, 2),
         "added_kwh": added_kwh,
-        "added_miles": round(added_kwh * config.EV_MILES_PER_KWH, 1),
+        "added_miles": round(cars.miles(car, added_kwh), 1),
         "remaining_kwh": round(remaining_kwh, 2),
-        "remaining_miles": round(remaining_kwh * config.EV_MILES_PER_KWH, 1),
+        "remaining_miles": round(cars.miles(car, remaining_kwh), 1),
     }
 
 
@@ -94,5 +96,5 @@ def night_kwh_needed(now: datetime, goal: dict, remaining_kwh: float) -> float:
 
 
 def describe(goal: dict, prog: dict) -> str:
-    return (f"{prog['added_miles']:.0f} of {goal['miles']:.0f} miles added; "
+    return (f"{goal['car']}: {prog['added_miles']:.0f} of {goal['miles']:.0f} miles added; "
             f"{prog['remaining_miles']:.0f} miles to go by {goal['deadline']:%a %b %d %H:%M}")

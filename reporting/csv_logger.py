@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from core import config
+from core import cars, config
 from core.sensors import clamp_night_noise
 from core.state import get_session_minutes, state
 from core.tou import (
@@ -165,6 +165,11 @@ class EvInterval:
     battery_kwh: float = 0.0
     grid_kwh: float = 0.0
     prev_when: datetime | None = None
+    car: str = cars.FIRST_CAR
+
+    @property
+    def miles(self) -> float:
+        return cars.miles(self.car, self.kwh)
 
     @property
     def grid_cost(self) -> float:
@@ -375,7 +380,22 @@ def _ev_intervals_between(start: date | None, end: date | None = None) -> list[E
     its start, so only its after-midnight part is credited to `start`.
     """
     lookback = start - timedelta(days=1) if start else None
-    return _ev_intervals(_readings(_rows_since(lookback), lookback, end))
+    intervals = _ev_intervals(_readings(_rows_since(lookback), lookback, end))
+    plugs = cars.plug_log()
+    for iv in intervals:
+        iv.car = cars.car_at(iv.reading.when, plugs)
+    return intervals
+
+
+def car_totals(intervals) -> dict[str, dict]:
+    """kWh, miles and grid cost for each car that charged, in CARS order."""
+    totals = {car: {"kwh": 0.0, "miles": 0.0, "cost": 0.0} for car in cars.CARS}
+    for iv in intervals:
+        t = totals[iv.car]
+        t["kwh"] += iv.kwh
+        t["miles"] += iv.miles
+        t["cost"] += iv.grid_cost
+    return {car: {k: round(v, 2) for k, v in t.items()} for car, t in totals.items() if t["kwh"] >= 0.05}
 
 
 def get_recent_sessions(limit: int = 5, period: str = None) -> list[dict]:
@@ -404,6 +424,7 @@ def sessions_between(start: date | None, end: date | None) -> list[dict]:
             current = sessions.get(iv.session)
             if current is None:
                 current = sessions[iv.session] = {
+                    "car": iv.car,
                     "start_time": stamp(row),
                     "start_battery_pct": row.get("battery_pct", "N/A"),
                     "solar_kw": row.get("solar_kw", "0"),
@@ -440,17 +461,17 @@ def sessions_between(start: date | None, end: date | None) -> list[dict]:
         for key in ("energy_kwh", "solar_kwh", "battery_kwh", "grid_kwh"):
             session[key] = round(session[key], 2)
         session["cost"] = round(session["cost"], 2)
-        session["miles_added"] = round(session["energy_kwh"] * config.EV_MILES_PER_KWH, 1)
+        session["miles_added"] = round(cars.miles(session["car"], session["energy_kwh"]), 1)
         result.append(session)
     return result
 
 
-def get_ev_kwh_since(since: datetime) -> float:
-    """EV energy delivered from `since` onwards (ChargePoint meter where logged)."""
+def get_ev_kwh_since(since: datetime, car: str) -> float:
+    """Energy delivered to `car` from `since` onwards (ChargePoint meter where logged)."""
     total = 0.0
     for iv in _ev_intervals_between(since.date()):
         when = iv.reading.when
-        if when is None:
+        if when is None or iv.car != car:
             continue
         if (when.tzinfo is None) != (since.tzinfo is None):
             when = when.replace(tzinfo=since.tzinfo)
@@ -575,10 +596,10 @@ def get_daily_charging_cost(period: str = "today") -> dict:
         intervals = 0
         last = None
 
-        for iv in _ev_intervals_between(start, end):
+        period = [iv for iv in _ev_intervals_between(start, end) if iv.reading.day >= start]
+        by_car = car_totals(period)
+        for iv in period:
             r = iv.reading
-            if r.day < start:
-                continue
             if iv.session >= 0:
                 intervals += 1
                 current = sessions.get(iv.session)
@@ -628,7 +649,8 @@ def get_daily_charging_cost(period: str = "today") -> dict:
             "powerwall_battery_kwh_used": from_battery,
             "total_self_powered_kwh": self_powered,
             "total_kwh_added": total_kwh,
-            "estimated_miles_added": round(total_kwh * config.EV_MILES_PER_KWH, 1),
+            "estimated_miles_added": round(sum(c["miles"] for c in by_car.values()), 1),
+            "by_car": by_car,
             "ev_grid_cost_dollars": round(grid_cost, 2),
             "grid_percentage": round(from_grid / total_kwh * 100.0, 1) if total_kwh else 0.0,
             "solar_percentage": round(self_powered / total_kwh * 100.0, 1) if total_kwh else 100.0,
@@ -664,11 +686,12 @@ def _self_powered_pct(home_kwh: float, grid_kwh: float) -> float:
 
 def _ev_totals(start: date, end: date) -> dict:
     """EV energy and grid cost from the charger log (Tesla cannot see the car)."""
-    t = {"kwh": 0.0, "grid_kwh": 0.0, "solar_kwh": 0.0, "grid_cost": 0.0, "by_day": {}}
+    t = {"kwh": 0.0, "grid_kwh": 0.0, "solar_kwh": 0.0, "grid_cost": 0.0, "miles": 0.0, "by_day": {}}
     for iv in _ev_intervals_between(start, end):
         if iv.reading.day < start:
             continue
         t["kwh"] += iv.kwh
+        t["miles"] += iv.miles
         t["grid_kwh"] += iv.grid_kwh
         t["solar_kwh"] += iv.solar_kwh
         t["grid_cost"] += iv.grid_cost
@@ -800,7 +823,7 @@ def get_home_energy_summary(period: str = "today") -> dict:
         "estimated_total_mid_utility_bill_dollars": round(max(0.0, fixed + grid_cost - export_credit), 2),
         "ev_charging_share_of_bill_dollars": round(ev["grid_cost"], 2),
         "ev_charging_total_kwh": round(ev["kwh"], 2),
-        "ev_estimated_miles_added": round(ev["kwh"] * config.EV_MILES_PER_KWH, 1),
+        "ev_estimated_miles_added": round(ev["miles"], 1),
         "ev_solar_kwh_used": round(ev["solar_kwh"], 2),
         "ev_grid_kwh_used": round(ev["grid_kwh"], 2),
         "ev_charging_summary": ev_summary,

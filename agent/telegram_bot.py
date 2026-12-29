@@ -13,7 +13,7 @@ from telebot.handler_backends import BaseMiddleware, CancelUpdate
 
 from agent import llm_client
 from agent.alerts import add_alert, list_alerts, remove_alert
-from core import config, lifecycle, state
+from core import cars, config, lifecycle, state
 from core import goal as charge_goal
 from core.manual_override import MIN_MANUAL_HOURS, manual_reset_at
 from core.tou import (
@@ -110,7 +110,8 @@ def get_system_status() -> str:
         "amperage_limit": cp.get("amperage_limit", config.DEFAULT_CHARGER_AMPERAGE),
         "cp_session_energy_kwh": cp.get("energy_kwh", 0.0),
         "cp_charging_power_kw": cp.get("power_kw", 0.0),
-        "cp_miles_added": cp.get("miles_added", 0.0),
+        "cp_miles_added": round(cars.miles(cars.current_car(), cp.get("energy_kwh", 0.0)), 1),
+        "car": cars.current_car(),
         "default_amperage": config.DEFAULT_CHARGER_AMPERAGE,
         "max_amperage": config.MAX_CHARGER_AMPERAGE,
         "config_battery_start_pct": config.BATTERY_START_PCT,
@@ -155,6 +156,7 @@ def get_recent_charging_sessions(limit: int = 5, date_or_period: str = None) -> 
 
     return header + "\n\n".join(
         f"Session {i}:\n"
+        f"  • Car: {s['car']}\n"
         f"  • Start Time: {s.get('start_time', 'N/A')}\n"
         f"  • End Time: {s.get('end_time', 'N/A')}\n"
         f"  • Duration: {s.get('max_duration_minutes', 0):.1f} min\n"
@@ -587,13 +589,14 @@ def add_agent_instruction(text: str) -> str:
     return "Error: Failed to save the instruction. Please check the Google Sheets integration."
 
 
-def set_miles_goal(miles: float, deadline: str) -> str:
-    """Sets a goal to add a number of miles to the car by a deadline, e.g. "add 100 miles by tomorrow".
+def set_miles_goal(miles: float, deadline: str, car: str = "") -> str:
+    """Sets a goal to add a number of miles to one car by a deadline, e.g. "add 100 miles by tomorrow".
     The charger uses solar first and charges at the cheapest night rate only for what solar can't cover in time.
 
     Args:
         miles: Miles of range to add.
         deadline: Local deadline as 'YYYY-MM-DD HH:MM' (24-hour). For a day with no time (e.g. 'by tomorrow', 'within 2 days') use 23:59 of that day.
+        car: 'Model Y' (the Tesla) or 'Prologue' (the Honda). Leave empty if not said: the car on the charger.
     """
     now = datetime.now(config.TZ)
     text = (deadline or "").strip()
@@ -602,14 +605,60 @@ def set_miles_goal(miles: float, deadline: str) -> str:
             parsed = datetime.strptime(text, "%Y-%m-%d").replace(hour=23, minute=59)
         else:
             parsed = datetime.strptime(text, "%Y-%m-%d %H:%M")
-        goal = charge_goal.set_goal(float(miles), parsed.replace(tzinfo=config.TZ), now)
+        goal = charge_goal.set_goal(float(miles), parsed.replace(tzinfo=config.TZ), now,
+                                    _car_named(car) if car else cars.current_car())
     except (TypeError, ValueError) as e:
         return f"Error: {e}. Current local time is {now:%Y-%m-%d %H:%M %A}; pass deadline as 'YYYY-MM-DD HH:MM'."
     _trigger_cycle()
-    kwh = goal["miles"] / config.EV_MILES_PER_KWH
-    return (f"Success: Goal set to add {goal['miles']:.0f} miles (~{kwh:.1f} kWh) by "
+    kwh = goal["miles"] / cars.miles(goal["car"], 1)
+    return (f"Success: Goal set to add {goal['miles']:.0f} miles to the {goal['car']} (~{kwh:.1f} kWh) by "
             f"{goal['deadline']:%A %b %d %H:%M}. Solar is used first; night charging at the cheapest rate "
             f"only covers what solar is not expected to provide in time.")
+
+
+def _car_named(name: str) -> str:
+    """The car meant by "tesla", "the Honda", "model y"...; raises ValueError if unclear."""
+    text = name.lower()
+    if "tesla" in text or "model" in text:
+        return "Model Y"
+    if "honda" in text or "prologue" in text:
+        return "Prologue"
+    raise ValueError(f"unknown car '{name}'; use {' or '.join(cars.CARS)}")
+
+
+def _current_plug_in() -> int:
+    """When the car now on the charger arrived: the running session's start or the last plug-in, if later."""
+    start = state.charge_session_start or datetime.now(config.TZ)
+    last = next(reversed(cars.plug_log()), None)
+    if last is None or state.charge_session_start:
+        return max(last or 0, int(start.timestamp()))
+    return last
+
+
+def set_plugged_in_car(car: str) -> str:
+    """Records which car is on the charger now. Use when the user says which car they plugged in, or corrects it.
+
+    Args:
+        car: 'Model Y' (the Tesla) or 'Prologue' (the Honda).
+    """
+    try:
+        name = _car_named(car)
+    except ValueError as e:
+        return f"Error: {e}."
+    return _save_car(_current_plug_in(), name)
+
+
+def _save_car(ts: int, car: str) -> str:
+    if not cars.set_car(ts, car):
+        return "Error: could not save the car to Google Sheets. Please try again."
+    return f"✅ {car} on the charger since {datetime.fromtimestamp(ts, config.TZ):%a %-I:%M %p}."
+
+
+def car_buttons(ts: int) -> telebot.types.InlineKeyboardMarkup:
+    """One button per car, for the plug-in at `ts` (same data as the plug-in question in main.py)."""
+    markup = telebot.types.InlineKeyboardMarkup()
+    markup.row(*(telebot.types.InlineKeyboardButton(car, callback_data=f"car:{ts}:{car}") for car in cars.CARS))
+    return markup
 
 
 def get_miles_goal() -> str:
@@ -744,12 +793,13 @@ def status_text() -> str:
         return "–" if s.get(key) is None else f"{s[key]} kW"
 
     if s["is_charging"]:
-        car = (f"Charging at {s['amperage_limit']}A · {s['session_duration_minutes']:.0f} min · "
+        car = (f"charging at {s['amperage_limit']}A · {s['session_duration_minutes']:.0f} min · "
                f"{s['cp_session_energy_kwh']:.1f} kWh · ~{s['cp_miles_added']:.0f} mi")
     elif s["charging_status"] == "FULLY_CHARGED":
-        car = "Plugged in, fully charged"
+        car = "plugged in, fully charged"
     else:
-        car = "Plugged in, not charging" if s["is_plugged_in"] else "Unplugged"
+        car = "plugged in, not charging"
+    car = f"{s['car']} {car}" if s["is_plugged_in"] else "Unplugged"
     battery = "–" if s["battery_pct"] is None else f"{s['battery_pct']}% ({s['battery_activity']})"
     lines = [
         f"⚡ <b>Status</b> · {now:%H:%M} · {config.MANUAL_MODE_OVERRIDE.upper()} mode",
@@ -812,7 +862,7 @@ TOOLS = [
     set_battery_thresholds, set_blackout_hours, set_override_mode,
     start_charging, stop_charging, set_charger_amperage, manage_custom_alert,
     switch_llm_model, trigger_daily_agent, add_agent_instruction,
-    set_miles_goal, get_miles_goal, clear_miles_goal,
+    set_miles_goal, get_miles_goal, clear_miles_goal, set_plugged_in_car,
     run_antigravity_dev_task, restart_and_update_application,
 ]
 
@@ -825,6 +875,7 @@ SYSTEM_INSTRUCTION = (
     "- Charger control: Call 'start_charging' (use 32A for full/maximum power, 20A otherwise) or 'stop_charging'. Only pass stop_battery_pct, stop_at_hour, or duration_hours if explicitly asked.\n"
     "- Thresholds & blackout: Call 'set_battery_thresholds', 'set_blackout_hours', or 'set_override_mode'.\n"
     "- Miles goals: when the user asks to add miles/range by a time (e.g. 'add 100 miles by tomorrow', 'within 2 days'), call 'set_miles_goal'; use 'get_miles_goal' for progress and 'clear_miles_goal' to cancel. Work out the deadline from the current local time given at the start of each message.\n"
+    "- Two cars share the charger: Model Y (the Tesla) and Prologue (the Honda). When the user says which one is plugged in, call 'set_plugged_in_car'. Totals per car are in 'by_car' from 'get_daily_charging_cost'.\n"
     "- Alerts & models: Call 'manage_custom_alert' or 'switch_llm_model'.\n"
     "- Daily planner & system: Call 'trigger_daily_agent', 'generate_monthly_report', 'read_application_logs', 'read_source_code', or 'restart_and_update_application'.\n\n"
     "CRITICAL OPERATIONAL RULES:\n"
@@ -876,6 +927,7 @@ COMMANDS = (
     ("full", "Charge at max power now"),
     ("stop", "Stop charging now"),
     ("auto", "Return to automatic charging"),
+    ("car", "Show or change which car is plugged in"),
     ("plan", "Run the AI planner now"),
     ("bill", "Monthly bill infographic"),
     ("weekly", "Weekly car and home energy report"),
@@ -989,6 +1041,27 @@ def _bot_polling_loop():
         chat_id, message_id = call.message.chat.id, call.message.message_id
         bot.edit_message_text(f"⏳ Testing <code>{html.escape(model)}</code>…", chat_id, message_id, parse_mode="HTML")
         bot.edit_message_text(switch_llm_model(model), chat_id, message_id, parse_mode="HTML")
+
+    @command("car")
+    def _car(message):
+        bot.reply_to(message, f"🚗 On the charger: <b>{cars.current_car()}</b>. Tap to change.", parse_mode="HTML",
+                     reply_markup=car_buttons(_current_plug_in()))
+
+    @bot.callback_query_handler(func=lambda call: (call.data or "").startswith("car:"))
+    def _pick_car(call):
+        # Button taps bypass AuthMiddleware (it only sees messages), so check here.
+        if call.from_user.id != config.TELEGRAM_ALLOWED_USER_ID:
+            bot.answer_callback_query(call.id, "Unauthorized.")
+            return
+        _, ts, car = call.data.split(":")
+        reply = _save_car(int(ts), car)
+        bot.answer_callback_query(call.id, reply)
+        # The buttons stay, so a wrong tap can be corrected here.
+        try:
+            bot.edit_message_text(f"{reply} Tap to change.", call.message.chat.id, call.message.message_id,
+                                  reply_markup=car_buttons(int(ts)))
+        except telebot.apihelper.ApiTelegramException:
+            pass  # same car tapped twice: Telegram rejects an edit that changes nothing
 
     @command("status")
     def _status(message):

@@ -11,19 +11,25 @@ so the home load derived from it.
 from datetime import date, datetime, timedelta
 
 from core import config
-from reporting.csv_logger import _ev_intervals_between, _resolve_date_range, metered_daily_totals, sessions_between
+from reporting.csv_logger import (
+    _ev_intervals_between,
+    _resolve_date_range,
+    car_totals,
+    metered_daily_totals,
+    sessions_between,
+)
 
 _MAX_SESSIONS_LISTED = 10
 
 
 def _car_totals(start: date, end: date) -> dict:
-    t = dict.fromkeys(("kwh", "solar_kwh", "battery_kwh", "grid_kwh", "cost",
+    intervals = [iv for iv in _ev_intervals_between(start, end) if iv.session >= 0 and iv.reading.day >= start]
+    t = dict.fromkeys(("kwh", "miles", "solar_kwh", "battery_kwh", "grid_kwh", "cost",
                        "peak_grid_kwh", "peak_cost"), 0.0)
-    for iv in _ev_intervals_between(start, end):
+    for iv in intervals:
         r = iv.reading
-        if iv.session < 0 or r.day < start:
-            continue
         t["kwh"] += iv.kwh
+        t["miles"] += iv.miles
         t["solar_kwh"] += iv.solar_kwh
         t["battery_kwh"] += iv.battery_kwh
         t["grid_kwh"] += iv.grid_kwh
@@ -31,6 +37,7 @@ def _car_totals(start: date, end: date) -> dict:
         if r.tou_period in ("on_peak", "partial_peak"):
             t["peak_grid_kwh"] += iv.grid_kwh
             t["peak_cost"] += iv.grid_cost
+    t["by_car"] = car_totals(intervals)
     return t
 
 
@@ -66,7 +73,7 @@ def _session_line(s: dict) -> str:
         when = datetime.fromisoformat(s["start_time"]).strftime("%a %-m/%-d %-I:%M %p")
     except ValueError:
         when = s["start_time"]
-    return f"• {when} · {s['energy_kwh']:.1f} kWh · ${s['cost']:.2f}"
+    return f"• {when} · {s['car']} · {s['energy_kwh']:.1f} kWh · ${s['cost']:.2f}"
 
 
 def weekly_report_text(period: str = "last_week") -> str:
@@ -74,11 +81,11 @@ def weekly_report_text(period: str = "last_week") -> str:
     start, end, _ = _resolve_date_range(period, default="last_week")
     this, prev = week_summary(start, end), week_summary(start - timedelta(days=7), end - timedelta(days=7))
     car, prev_car = this["car"], prev["car"]
-    miles = car["kwh"] * config.EV_MILES_PER_KWH
+    miles = car["miles"]
     gas_cost = miles / config.GAS_CAR_MPG * config.GAS_PRICE_PER_GALLON
     n = len(this["sessions"])
 
-    lines = [f"📅 <b>Weekly energy report</b>\n{start:%b %-d} – {end:%b %-d}", "", "🚗 <b>Car</b>"]
+    lines = [f"📅 <b>Weekly energy report</b>\n{start:%b %-d} – {end:%b %-d}", "", "🚗 <b>Cars</b>"]
     if car["kwh"]:
         lines += [
             f"{n} session{'' if n == 1 else 's'} · {car['kwh']:.1f} kWh · ~{miles:.0f} mi",
@@ -90,6 +97,8 @@ def weekly_report_text(period: str = "last_week") -> str:
             f" · off-peak {car['grid_kwh'] - car['peak_grid_kwh']:.1f} kWh",
             f"⛽ A {config.GAS_CAR_MPG:g} mpg gas car: ≈ ${gas_cost:.2f} at ${config.GAS_PRICE_PER_GALLON:.2f}/gal",
         ]
+        lines += [f"• <b>{name}</b>: {c['kwh']:.1f} kWh · ~{c['miles']:.0f} mi · ${c['cost']:.2f}"
+                  f" · {c['cost'] / c['miles'] * 100:.1f}¢/mi" for name, c in car["by_car"].items()]
     else:
         lines.append("No charging this week.")
     lines.append(f"vs previous week: {_change(car['kwh'], prev_car['kwh'], 'kWh')}, "
@@ -100,8 +109,8 @@ def weekly_report_text(period: str = "last_week") -> str:
     lines += ["", "🏠 <b>Home</b>"]
     if this["has_home_data"]:
         lines += [
-            f"Whole home ≈ <b>{this['home_kwh']:.0f} kWh</b>: car {car['kwh']:.0f} + rest of house {this['house_kwh']:.0f}",
-            f"☀️ Solar made {this['solar_kwh']:.1f} kWh: {_pct(car['solar_kwh'], this['solar_kwh'])} went into the car,"
+            f"Whole home ≈ <b>{this['home_kwh']:.0f} kWh</b>: cars {car['kwh']:.0f} + rest of house {this['house_kwh']:.0f}",
+            f"☀️ Solar made {this['solar_kwh']:.1f} kWh: {_pct(car['solar_kwh'], this['solar_kwh'])} went into the cars,"
             f" {this['export_kwh']:.1f} kWh sent to the grid",
         ]
         if prev["has_home_data"]:

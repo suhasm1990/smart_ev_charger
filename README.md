@@ -20,6 +20,12 @@ and 17:00 (the start of on-peak).
 **Miles goals** (*"add 100 miles by tomorrow"*): the window is used first; only the shortfall charges at the
 cheapest night rate. The goal clears itself when met or expired.
 
+**Two cars, one charger.** ChargePoint can't tell the Model Y from the Prologue, so each plug-in sends a Telegram
+question with a button per car (swaps are noticed at the next 15-minute check; use `/car` if one was missed).
+Until you answer, it counts as the last car. A late or corrected answer also fixes the energy already logged. Sessions,
+the weekly report and the dashboard show energy, miles and cost per car, and a miles goal only counts, and only
+charges at night, the car it was set for. Everything before the first recorded plug-in counts as the Prologue.
+
 ## Quick start
 
 Needs Python 3.13+ (the image uses 3.14), a NetZero API token, a ChargePoint account, a Telegram bot token and
@@ -41,12 +47,13 @@ For the NAS, `./deploy_nas.sh` builds the image on your Mac, streams it to the N
 | :--- | :--- |
 | `/status` | Instant status card: car, Powerwall, solar, window, rate, goal (no AI needed) |
 | `/stop`, `/auto` | Stop charging now / hand control back to automation (no AI needed) |
+| `/car` | Which car is on the charger; tap to change it |
 | `/plan` | Run the planner now: window, start/stop %, appliance tip |
 | `/update` | Pull the latest code from `main` and restart (~10 s) |
 | `/logs 30 ERROR` | Recent events / errors |
 | `/model` | Show or switch the AI model |
 | `/bill` | Monthly bill infographic |
-| *"Add 100 miles by tomorrow"* | Set a miles goal |
+| *"Add 100 miles to the Tesla by tomorrow"* | Set a miles goal for one car (the one on the charger if you don't say) |
 | *"Charge at 32A until 16:00"* | Manual boost with an auto-stop (an hour already past means tomorrow) |
 | *"How many miles did I add today?"* | Miles, kWh and cost |
 | *"Alert me when the battery hits 80%"* | One-off custom alert |
@@ -83,7 +90,8 @@ Most are set in `.env` (see `.env.example`). These can be changed live and are s
 **Settings** tab, which overrides `.env`:
 `BATTERY_START_PCT` / `BATTERY_STOP_PCT` / `BATTERY_LOW_RESERVE_PCT`, `ALLOWED_CHARGE_START_HOUR` / `END_HOUR`,
 `NIGHT_BLACKOUT_*`,
-`LLM_PROVIDER` / `LLM_MODEL`, `MANUAL_MODE_OVERRIDE`, `EV_MILES_PER_KWH`, `CHECK_INTERVAL_MINUTES`.
+`LLM_PROVIDER` / `LLM_MODEL`, `MANUAL_MODE_OVERRIDE`, `PROLOGUE_MILES_PER_KWH`, `MODEL_Y_MILES_PER_KWH`,
+`CHECK_INTERVAL_MINUTES`.
 
 | Key `.env` values | Purpose |
 | :--- | :--- |
@@ -92,7 +100,7 @@ Most are set in `.env` (see `.env.example`). These can be changed live and are s
 | `LLM_MODEL`, `GEMINI_API_KEY`, `NVIDIA_API_KEY` | AI model (optional override; see below) |
 | `UTILITY_PROVIDER` | Rate plan: `MID` (default) or `PGE`. Any other name uses MID's energy rates with your own `UTILITY_*` fees |
 | `PUSHOVER_*`, `GITHUB_TOKEN` | Optional: Pushover notifications; dev-agent pull requests |
-| `POWERWALL_USABLE_KWH`, `EV_MILES_PER_KWH` | 13.5 kWh, 3.53 mi/kWh |
+| `POWERWALL_USABLE_KWH`, `PROLOGUE_MILES_PER_KWH`, `MODEL_Y_MILES_PER_KWH` | 13.5 kWh, 2.8 mi/kWh (Prologue), 3.65 mi/kWh (Model Y Premium AWD) |
 | `TESLA_MONTHLY_CALL_BUDGET` | 4500 calls (about $9 of Tesla's $10 monthly credit); past it, live data uses NetZero until the 1st |
 
 **Metered energy history.** The charger pulls yesterday's 5-minute energy history once a night (one API call) into
@@ -131,6 +139,7 @@ Telemetry is also written to `logs/charger_log.csv`, which is used when Sheets i
 | `main.py` | Scheduler and the 15-minute control cycle |
 | `core/decision.py` | Start/stop rules (pure function, easiest place to change behaviour) |
 | `core/config.py`, `core/state.py` | Settings (env → Sheets) and runtime state |
+| `core/cars.py` | Which car is on the charger, and miles per kWh for each |
 | `core/tou.py`, `core/goal.py`, `core/lifecycle.py` | Rates, miles goals, startup notice |
 | `core/sensors.py` | Night-time clean-up of Powerwall readings (live and logged) |
 | `agent/daily_agent.py` | Morning planner prompt and validation |

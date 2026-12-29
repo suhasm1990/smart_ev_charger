@@ -10,6 +10,7 @@ import schedule
 from agent import check_alerts, check_recent_log_errors, run_daily_agent, start_telegram_bot
 from agent.telegram_bot import send_monthly_telegram_report
 from core import (
+    cars,
     check_manual_mode,
     config,
     evaluate,
@@ -188,7 +189,7 @@ def _session_summary(cp_status: dict, minutes: float) -> str:
     kwh = cp_status.get("energy_kwh") or 0.0
     if not kwh:
         return f"{minutes:.0f} min"
-    miles = cp_status.get("miles_added") or kwh * config.EV_MILES_PER_KWH
+    miles = cars.miles(cars.current_car(), kwh)
     return f"{minutes:.0f} min · {kwh:.1f} kWh · ~{miles:.0f} mi"
 
 
@@ -198,7 +199,7 @@ def _end_full_charge(cp_status: dict):
     The car stays plugged in, so no stop is sent: ChargePoint keeps the session
     as fully charged until unplugged, which also keeps auto mode from restarting.
     """
-    message = f"🔋 <b>Car fully charged</b>\nSession: {_session_summary(cp_status, get_session_minutes())}"
+    message = f"🔋 <b>{cars.current_car()} fully charged</b>\nSession: {_session_summary(cp_status, get_session_minutes())}"
     state.end_session("Car fully charged")
     if config.MANUAL_MODE_OVERRIDE == "manual":
         config.update(MANUAL_MODE_OVERRIDE="auto")
@@ -210,6 +211,21 @@ def _end_full_charge(cp_status: dict):
         message += "\nReturned to <b>Auto mode</b>."
     log_chargepoint.info(f"CAR FULLY CHARGED | {message}")
     notify(message)
+
+
+def _ask_which_car(cp_status: dict, now: datetime):
+    """On a new plug-in, asks which car it is; it counts as the last car until answered.
+
+    A full car whose session is no longer full was swapped between two readings.
+    """
+    full = cp_status["charging_status"] == "FULLY_CHARGED"
+    plug = "unplugged" if not cp_status["is_plugged_in"] else "full" if full else "plugged"
+    last, state.last_plug = state.last_plug, plug
+    if (last == "unplugged" and plug != "unplugged") or (last, plug) == ("full", "plugged"):
+        ts, car = int(now.timestamp()), cars.current_car()
+        cars.set_car(ts, car)
+        notify(f"🔌 <b>Which car is plugged in?</b>\nCounting it as the <b>{car}</b> until you tap.",
+               buttons=[(name, f"car:{ts}:{name}") for name in cars.CARS])
 
 
 def _touch_heartbeat():
@@ -241,6 +257,7 @@ def run_cycle():
             stats["car_full"] = cp_status.get("charging_status") == "FULLY_CHARGED"
             if stats["car_full"] and state.charger_state == state.State.CHARGING:
                 _end_full_charge(cp_status)
+            _ask_which_car(cp_status, now)
             _sync_with_hardware(cp_status, now)
         except Exception as e:
             log_chargepoint.warning(f"Failed to get charger status: {e}")
@@ -347,18 +364,22 @@ def _goal_night_kwh(now: datetime, plugged_in: bool = True) -> float:
         if prog["remaining_kwh"] <= 0:
             charge_goal.clear_goal()
             log.info(f"GOAL MET | {summary}")
-            notify(f"🎯 <b>Miles goal reached</b>\nAdded {prog['added_miles']:.0f} of {goal['miles']:.0f} miles.")
+            notify(f"🎯 <b>Miles goal reached</b>\n{goal['car']}: added {prog['added_miles']:.0f} of {goal['miles']:.0f} miles.")
             return 0.0
         if now >= goal["deadline"]:
             charge_goal.clear_goal()
             log.info(f"GOAL EXPIRED | {summary}")
             notify(f"⏰ <b>Miles goal deadline passed</b>\n{summary}.")
             return 0.0
-        # A goal cannot progress with the car unplugged: say so once a day.
+        # A goal cannot progress without its car on the charger: say so once a day.
+        car_ready = plugged_in and cars.current_car() == goal["car"]
         today = now.strftime("%Y-%m-%d")
-        if not plugged_in and state.last_goal_plug_alert_date != today:
+        if not car_ready and state.last_goal_plug_alert_date != today:
             state.last_goal_plug_alert_date = today
-            notify(f"🔌 <b>Plug in the car</b>\nYour miles goal can't progress while it is unplugged: {summary}.")
+            notify(f"🔌 <b>Plug in the {goal['car']}</b>\nYour miles goal can't progress without it: {summary}.\n"
+                   f"Already plugged in? Send /car.")
+        if plugged_in and not car_ready:
+            return 0.0  # never charge the other car at night for this goal
         return charge_goal.night_kwh_needed(now, goal, prog["remaining_kwh"])
     except Exception as e:
         log.warning(f"Miles goal check failed: {e}")
@@ -407,7 +428,7 @@ def _with_final_kwh(s: dict) -> dict:
 
 def _session_cost_message(s: dict) -> str:
     free = s["energy_kwh"] - s["grid_kwh"]
-    return (f"💵 <b>Session cost: ${s['cost']:.2f}</b>\n"
+    return (f"💵 <b>{s['car']} session cost: ${s['cost']:.2f}</b>\n"
             f"{s['energy_kwh']:.1f} kWh charged · {s['grid_kwh']:.1f} kWh from grid · "
             f"{free:.1f} kWh free (solar/Powerwall)")
 

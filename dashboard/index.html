@@ -263,7 +263,7 @@ dl.settings dd { margin: 0; font-weight: 600; }
     </section>
 
     <section class="card">
-      <div class="card-head"><h2>Car</h2><span class="sub">this month</span></div>
+      <div class="card-head"><h2>Cars</h2><span class="sub">this month</span></div>
       <div id="month-car"></div>
     </section>
 
@@ -394,7 +394,7 @@ function renderFlow(d) {
      kw: grid === null ? null : Math.abs(grid), inbound: grid > 0},
     {id: "battery", name: "Powerwall" + (missing(p.battery_pct) ? "" : ` · ${fmt(p.battery_pct, 0)}%`), x: 56, y: 184,
      color: "var(--battery)", kw: batt === null ? null : Math.abs(batt), inbound: batt > 0},
-    {id: "car", name: d.ev.charging ? "Car charging" : d.ev.plugged_in ? "Car plugged in" : "Car", x: 344, y: 184,
+    {id: "car", name: d.ev.charging ? `${d.ev.car} charging` : d.ev.plugged_in ? `${d.ev.car} plugged in` : "Car", x: 344, y: 184,
      color: "var(--car)", kw: car, inbound: false},
   ];
   let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Live energy flow">`;
@@ -422,8 +422,8 @@ function renderFlow(d) {
 function renderEV(d) {
   const ev = d.ev, t = ev.today, last = ev.last_session, rate = d.status.tou_rate;
   const plug = missing(ev.plugged_in) ? null : ev.plugged_in;
-  if (ev.charging) chip($("ev-chip"), "var(--good)", "<b>Charging</b>");
-  else if (plug === true) chip($("ev-chip"), "var(--car)", "<b>Plugged in</b>, not charging");
+  if (ev.charging) chip($("ev-chip"), "var(--good)", `<b>${esc(ev.car)}</b> charging`);
+  else if (plug === true) chip($("ev-chip"), "var(--car)", `<b>${esc(ev.car)}</b> plugged in, not charging`);
   else if (plug === false) chip($("ev-chip"), "var(--muted)", "<b>Not plugged in</b>");
   else chip($("ev-chip"), "var(--muted)", "Charger status unknown");
 
@@ -570,6 +570,10 @@ function renderMonth(d) {
       ${stat(money(car.cost), "", "Grid cost")}
       ${stat(car.miles ? fmt(car.cost / car.miles * 100, 1) : "–", "¢/mi", "Cost per mile")}
     </div>
+    <div class="label" style="margin-top:16px">By car</div>
+    <table class="sessions"><tbody>${Object.entries(car.by_car).map(([name, c]) => `<tr>
+      <td class="when"><b>${esc(name)}</b><span>+${fmt(c.miles, 0)} mi · ${fmt(c.cost / c.miles * 100, 1)} ¢/mi</span></td>
+      <td class="num">${fmt(c.kwh, 0)} kWh</td><td class="num"><b>${money(c.cost)}</b></td></tr>`).join("")}</tbody></table>
     <div class="label" style="margin-top:16px">Energy sources</div>${splitBar(car)}${splitLegend(car)}
     <div class="note">A ${fmt(set.gas_mpg, 0)} mpg gas car would have cost about <b>${money(car.gas_cost)}</b> in fuel at $${fmt(set.gas_price, 2)}/gal${saved > 0 ? `, so you saved <b class="good">${money(saved)}</b>` : ""}.</div>`
     : `<div class="empty">No charging yet this month.</div>`;
@@ -584,7 +588,7 @@ function renderMonth(d) {
     <div class="label" style="margin-top:16px">Self-powered</div>
     <div class="meter" style="margin:6px 0 8px"><div class="fill" style="width:${Math.max(0, Math.min(100, m.self_powered_pct || 0))}%"></div></div>
     <div class="sub">${fmt(m.self_powered_pct, 0)}% of the home's energy came from solar and the Powerwall.</div>
-    ${m.solar_kwh > 0 ? `<div class="note">The car took ${fmt(car.solar_kwh / m.solar_kwh * 100, 0)}% of this month's solar directly.</div>` : ""}`
+    ${m.solar_kwh > 0 ? `<div class="note">The cars took ${fmt(car.solar_kwh / m.solar_kwh * 100, 0)}% of this month's solar directly.</div>` : ""}`
     : `<div class="empty">No Tesla energy history for this month yet.</div>`;
 }
 
@@ -596,7 +600,7 @@ function renderSessions(d) {
   $("sessions").innerHTML = `<table class="sessions">
     <thead><tr><th>When</th><th class="num">Energy</th><th class="num hide-sm">Range</th><th>Sources</th><th class="num hide-sm">¢/mi</th><th class="num">Cost</th></tr></thead>
     <tbody>${list.map((s) => `<tr>
-      <td class="when"><b>${esc(day(s.start_time))}</b><span>${esc(clock(s.start_time))} · ${duration(s.max_duration_minutes)}</span></td>
+      <td class="when"><b>${esc(day(s.start_time))}</b><span>${esc(s.car)} · ${esc(clock(s.start_time))} · ${duration(s.max_duration_minutes)}</span></td>
       <td class="num">${fmt(s.energy_kwh, 1)} kWh</td>
       <td class="num hide-sm">+${fmt(s.miles_added, 0)} mi</td>
       <td class="bar">${splitBar(s, true) || `<span class="sub">–</span>`}</td>
@@ -617,7 +621,7 @@ function renderSettings(d) {
     ["Peak blackout", blackout + (st.in_blackout ? " (active now)" : "")],
     ["Default charge rate", s.default_amperage + " A"],
     ["Grid draw events today", st.grid_draw_events],
-    ["Vehicle efficiency", fmt(s.miles_per_kwh, 2) + " mi/kWh"],
+    ...Object.entries(s.miles_per_kwh).map(([car, v]) => [car + " efficiency", fmt(v, 2) + " mi/kWh"]),
     ["Update interval", d.interval_minutes + " min"],
   ];
   $("settings").innerHTML = rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("");
