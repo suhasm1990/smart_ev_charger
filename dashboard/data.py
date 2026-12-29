@@ -9,7 +9,7 @@ import calendar
 import threading
 from datetime import datetime, timedelta
 
-from core import config, state
+from core import cars, config, state
 from core import goal as charge_goal
 from core.tou import calculate_mid_bill_components, get_tou_period, get_tou_rate, is_in_night_blackout, provider_label
 from reporting import csv_logger
@@ -90,14 +90,14 @@ def _month(now: datetime) -> dict:
         for key in _TOU_KEYS:
             tou_kwh[key] += m[f"{key}_grid_kwh"]
 
-    car = dict.fromkeys(("kwh", "solar_kwh", "battery_kwh", "grid_kwh", "cost"), 0.0)
-    for iv in csv_logger._ev_intervals_between(start, today):
+    car = dict.fromkeys(("kwh", "miles", "solar_kwh", "battery_kwh", "grid_kwh", "cost"), 0.0)
+    intervals = [iv for iv in csv_logger._ev_intervals_between(start, today)
+                 if iv.session >= 0 and iv.reading.day >= start]
+    for iv in intervals:
         r = iv.reading
-        if iv.session < 0 or r.day < start:
-            continue
         d = days[r.day]
         d["car_kwh"] += iv.kwh
-        for key, value in (("kwh", iv.kwh), ("solar_kwh", iv.solar_kwh), ("battery_kwh", iv.battery_kwh),
+        for key, value in (("kwh", iv.kwh), ("miles", iv.miles), ("solar_kwh", iv.solar_kwh), ("battery_kwh", iv.battery_kwh),
                            ("grid_kwh", iv.grid_kwh), ("cost", iv.grid_cost)):
             car[key] += value
 
@@ -123,7 +123,7 @@ def _month(now: datetime) -> dict:
                 {"label": "Solar export credit", "detail": f"{export:.0f} kWh", "amount": -so_far["export_credit"]},
             ],
         }
-    miles = car["kwh"] * config.EV_MILES_PER_KWH
+    miles = car["miles"]
     return {
         "label": start.strftime("%B %Y"),
         "has_home_data": bool(metered),
@@ -135,6 +135,7 @@ def _month(now: datetime) -> dict:
         "gateway_added_kwh": round(sum(d["gateway_added_kwh"] for d in days.values()), 1),
         "self_powered_pct": round(max(0.0, 1 - grid / home) * 100) if home else None,
         "car": {**{k: round(v, 2) for k, v in car.items()},
+                "by_car": csv_logger.car_totals(intervals),
                 "miles": round(miles), "gas_cost": round(miles / config.GAS_CAR_MPG * config.GAS_PRICE_PER_GALLON, 2)},
         "days": [{"date": day.isoformat(), **{k: round(v, 2) for k, v in d.items()}} for day, d in days.items()],
     }
@@ -174,9 +175,9 @@ def _build_summary(now: datetime) -> dict:
 
 
 def _summary_cached(today) -> dict:
-    """Rebuilds the summary only after a new telemetry row or a date change."""
+    """Rebuilds the summary only after a new telemetry row, a date change or a corrected car."""
     global _summary, _summary_key
-    key = (csv_logger.rows_version(), today)
+    key = (csv_logger.rows_version(), today, tuple(cars.plug_log().items()))
     with _lock:
         if _summary is not None and _summary_key == key:
             return _summary
@@ -218,7 +219,7 @@ def get_dashboard_data() -> dict:
             "start_time": start.isoformat() if start else None,
             "minutes": state.get_session_minutes(),
             "energy_kwh": round(energy, 2),
-            "miles": round(_num(cp.get("miles_added"), 0.0) or energy * cfg.EV_MILES_PER_KWH, 1),
+            "miles": round(cars.miles(cars.current_car(), energy), 1),
             "power_kw": _num(cp.get("power_kw"), 0.0),
             "amperage": cp.get("amperage_limit") or snap.active_amperage,
             # Source split and cost so far, from the log (up to one interval behind).
@@ -251,6 +252,7 @@ def get_dashboard_data() -> dict:
             "usable_kwh": config.POWERWALL_USABLE_KWH,
         },
         "ev": {
+            "car": cars.current_car(),
             "charging": charging,
             "plugged_in": cp.get("is_plugged_in") if cp else None,
             "connected": cp.get("is_connected") if cp else None,
@@ -270,7 +272,7 @@ def get_dashboard_data() -> dict:
             "charge_window": [cfg.ALLOWED_CHARGE_START_HOUR, cfg.ALLOWED_CHARGE_END_HOUR],
             "blackout": [cfg.NIGHT_BLACKOUT_START_HOUR, cfg.NIGHT_BLACKOUT_END_HOUR],
             "default_amperage": config.DEFAULT_CHARGER_AMPERAGE,
-            "miles_per_kwh": cfg.EV_MILES_PER_KWH,
+            "miles_per_kwh": {car: cars.miles(car, 1) for car in cars.CARS},
             "gas_mpg": config.GAS_CAR_MPG,
             "gas_price": config.GAS_PRICE_PER_GALLON,
             "gateway_read_pct": config.GATEWAY_GRID_READ_PCT,

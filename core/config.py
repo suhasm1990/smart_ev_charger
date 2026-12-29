@@ -124,6 +124,7 @@ MIN_CHARGER_AMPERAGE     = _env_int("MIN_CHARGER_AMPERAGE", "8")
 MAX_CHARGER_AMPERAGE     = _env_int("MAX_CHARGER_AMPERAGE", "32")
 CHARGER_VOLTAGE          = _env_float("CHARGER_VOLTAGE", "240.0")
 EV_MILES_PER_KWH         = _env_float("EV_MILES_PER_KWH", "3.53")
+MODEL_Y_MILES_PER_KWH    = _env_float("MODEL_Y_MILES_PER_KWH", "3.8")
 POWERWALL_USABLE_KWH     = _env_float("POWERWALL_USABLE_KWH", "13.5")
 # Gas car the weekly report compares charging cost against.
 GAS_CAR_MPG              = _env_float("GAS_CAR_MPG", "30")
@@ -209,7 +210,8 @@ DYNAMIC_CONFIG_SCHEMA: dict[str, tuple[type, str]] = {
     "MANUAL_MODE_OVERRIDE":          (str,   "default"),  # 'manual', 'auto', or 'default'
     "MANUAL_GUARD_STOP_BATTERY_PCT": (_optional(float), "None"),
     "MANUAL_GUARD_STOP_TIME":        (_optional(str),   "None"),  # ISO datetime
-    "EV_MILES_PER_KWH":              (float, "3.53"),
+    "EV_MILES_PER_KWH":              (float, "3.53"),  # Honda Prologue
+    "MODEL_Y_MILES_PER_KWH":         (float, "3.8"),   # EPA 26 kWh/100 mi, charging losses included
     # The Tesla Gateway's grid clamp under-reads (Nov 2026: it saw ~35% of what
     # the MID meter billed) and misses a steady ~0.15 kW house load. Set 100
     # and 0 in the Settings sheet once the installer fixes it.
@@ -255,6 +257,7 @@ class ConfigSnapshot:
     MANUAL_GUARD_STOP_BATTERY_PCT: float | None
     MANUAL_GUARD_STOP_TIME: str | None
     EV_MILES_PER_KWH: float
+    MODEL_Y_MILES_PER_KWH: float
     GATEWAY_GRID_READ_PCT: float
     HOUSE_ALWAYS_ON_KW: float
     LLM_PROVIDER: str

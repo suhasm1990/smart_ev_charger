@@ -31,7 +31,7 @@ class TestSessionCost(unittest.TestCase):
         self.assertAlmostEqual(s["cost"], round(1.15 * get_tou_rate(datetime(2026, 11, 18, 12, 15)), 2))
 
     def test_cost_is_posted_once_when_charging_ends(self):
-        session = {"energy_kwh": 7.6, "grid_kwh": 7.6, "cost": 1.23}
+        session = {"car": "Model Y", "energy_kwh": 7.6, "grid_kwh": 7.6, "cost": 1.23}
         with mock.patch.object(main, "get_recent_sessions", return_value=[session]), \
              mock.patch.object(main, "get_last_session_kwh", return_value=0.0), \
              mock.patch.object(main.sheets_db, "flush"), mock.patch.object(main, "notify") as notify:
@@ -40,7 +40,7 @@ class TestSessionCost(unittest.TestCase):
                 state.charger_state = charger_state
                 main._report_session_cost()
         notify.assert_called_once()
-        self.assertIn("$1.23", notify.call_args[0][0])
+        self.assertIn("Model Y session cost: $1.23", notify.call_args[0][0])
 
     def test_tail_after_the_last_reading_uses_chargepoints_final_total(self):
         session = {"energy_kwh": 6.0, "grid_kwh": 3.0, "cost": 0.60}

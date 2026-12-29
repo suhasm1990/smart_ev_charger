@@ -29,9 +29,9 @@ _worker_started = False
 
 def _worker():
     while True:
-        message = _queue.get()
+        message, extra = _queue.get()
         try:
-            _deliver(message)
+            _deliver(message, **extra)
         except Exception as e:
             log.warning(f"Notification delivery failed: {e}")
         finally:
@@ -48,11 +48,14 @@ def _ensure_worker():
             _worker_started = True
 
 
-def notify(message: str):
-    """Queues a notification for background delivery; never blocks the caller."""
+def notify(message: str, buttons: list[tuple[str, str]] = None):
+    """Queues a notification for background delivery; never blocks the caller.
+
+    `buttons` is an optional row of Telegram buttons, as (label, callback data).
+    """
     _ensure_worker()
     try:
-        _queue.put_nowait(message)
+        _queue.put_nowait((message, {"buttons": buttons} if buttons else {}))
     except queue.Full:
         log.warning("Notification queue is full — dropping a message")
 
@@ -64,8 +67,10 @@ def notify_flush(timeout: float = 5.0):
         time.sleep(0.05)
 
 
-def _deliver(message: str):
+def _deliver(message: str, buttons: list[tuple[str, str]] = None):
     from core import config
+    keyboard = {"reply_markup": {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in buttons]]}} \
+        if buttons else {}
     # 1. Pushover Notifications (if configured)
     if config.PUSHOVER_USER_KEY and config.PUSHOVER_API_TOKEN:
         try:
@@ -92,7 +97,8 @@ def _deliver(message: str):
                 json={
                     "chat_id": config.TELEGRAM_ALLOWED_USER_ID,
                     "text": message,
-                    "parse_mode": "HTML"
+                    "parse_mode": "HTML",
+                    **keyboard,
                 },
                 timeout=10,
             )
@@ -105,7 +111,8 @@ def _deliver(message: str):
                     url,
                     json={
                         "chat_id": config.TELEGRAM_ALLOWED_USER_ID,
-                        "text": plain_text
+                        "text": plain_text,
+                        **keyboard,
                     },
                     timeout=10,
                 )

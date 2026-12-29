@@ -120,7 +120,7 @@ class TestManualGuardrails(unittest.TestCase):
         self.mock._patch(telegram_bot, "get_powerwall_stats", lambda: powerwall(battery_pct=62.0))
         self.mock._patch(telegram_bot, "get_cp_status", lambda: charger(charging=True, amperage=32))
         text = telegram_bot.status_text()
-        self.assertIn("Charging at 32A", text)
+        self.assertIn("Prologue charging at 32A", text)
         self.assertIn("62.0%", text)
         self.assertEqual(telegram_bot.clean_telegram_html(text), text, "must already be valid Telegram HTML")
 

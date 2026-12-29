@@ -108,7 +108,7 @@ class TestMilesGoal(unittest.TestCase):
             (sheets_db, "get_settings", lambda force_refresh=False: dict(self.store)),
             (sheets_db, "save_charge_goal", lambda raw: self.store.update(CHARGE_GOAL=raw) or True),
             (sheets_db, "clear_charge_goal", lambda: self.store.pop("CHARGE_GOAL", None) is not None),
-            (csv_logger, "get_ev_kwh_since", lambda since: self.added_kwh),
+            (csv_logger, "get_ev_kwh_since", lambda since, car: self.added_kwh),
             (csv_logger, "get_energy_saving_advice", lambda: {"hourly_profile_7_days": PROFILE}),
             (main, "notify", self.notes.append),
         ]

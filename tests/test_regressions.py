@@ -874,7 +874,7 @@ class TestMeteredEnergySourceBreakdown(unittest.TestCase):
     def test_goal_progress_uses_metered_energy(self):
         from datetime import datetime
         since = datetime(2026, 11, 14, 0, 20, tzinfo=config.TZ)
-        self.assertAlmostEqual(csv_logger.get_ev_kwh_since(since), 35.38, places=2)
+        self.assertAlmostEqual(csv_logger.get_ev_kwh_since(since, "Prologue"), 35.38, places=2)
 
 
 class TestEnergySourceSplit(unittest.TestCase):
