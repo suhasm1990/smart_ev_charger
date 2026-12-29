@@ -126,6 +126,7 @@ MAX_CHARGER_AMPERAGE     = _env_int("MAX_CHARGER_AMPERAGE", "32")
 CHARGER_VOLTAGE          = _env_float("CHARGER_VOLTAGE", "240.0")
 PROLOGUE_MILES_PER_KWH   = _env_float("PROLOGUE_MILES_PER_KWH", "2.8")
 MODEL_Y_MILES_PER_KWH    = _env_float("MODEL_Y_MILES_PER_KWH", "3.65")
+MODEL_Y_RANGE_MILES      = _env_float("MODEL_Y_RANGE_MILES", "326")  # at 100%; the car showed 261 mi at 80%
 POWERWALL_USABLE_KWH     = _env_float("POWERWALL_USABLE_KWH", "13.5")
 # Gas car the weekly report compares charging cost against.
 GAS_CAR_MPG              = _env_float("GAS_CAR_MPG", "30")
@@ -219,6 +220,9 @@ DYNAMIC_CONFIG_SCHEMA: dict[str, tuple[type, str]] = {
     # and 0 in the Settings sheet once the installer fixes it.
     "GATEWAY_GRID_READ_PCT":         (float, "35"),
     "HOUSE_ALWAYS_ON_KW":            (float, "0.15"),
+    # Evening Telegram reminder when the Model Y is unplugged and below this %; 0 turns it off.
+    "PLUG_REMINDER_PCT":             (float, "40"),
+    "PLUG_REMINDER_HOUR":            (int,   "20"),  # also when the car is checked for tires and updates
     "LLM_PROVIDER":                  (str,   ""),  # empty -> inferred from LLM_MODEL
     "LLM_MODEL":                     (_llm_model, ""),  # empty -> DEFAULT_LLM_MODEL
     "LLM_SAVED_MODELS":              (str,   ""),  # comma list of models added from Telegram, newest first
@@ -238,6 +242,8 @@ MANUAL_GUARD_STOP_BATTERY_PCT = None
 MANUAL_GUARD_STOP_TIME        = None
 GATEWAY_GRID_READ_PCT         = _env_float("GATEWAY_GRID_READ_PCT", "35")
 HOUSE_ALWAYS_ON_KW            = _env_float("HOUSE_ALWAYS_ON_KW", "0.15")
+PLUG_REMINDER_PCT             = _env_float("PLUG_REMINDER_PCT", "40")
+PLUG_REMINDER_HOUR            = _env_int("PLUG_REMINDER_HOUR", "20")
 LLM_SAVED_MODELS              = _env("LLM_SAVED_MODELS")
 
 # Guards every read-modify-write of the dynamic keys above. Static env-derived
@@ -262,6 +268,8 @@ class ConfigSnapshot:
     MODEL_Y_MILES_PER_KWH: float
     GATEWAY_GRID_READ_PCT: float
     HOUSE_ALWAYS_ON_KW: float
+    PLUG_REMINDER_PCT: float
+    PLUG_REMINDER_HOUR: int
     LLM_PROVIDER: str
     LLM_MODEL: str
     LLM_SAVED_MODELS: str

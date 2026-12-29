@@ -28,6 +28,13 @@ def charger(charging=False, plugged_in=True, amperage=20, session_start=None) ->
     }
 
 
+def tesla(as_of=datetime(2026, 12, 28, 18, 0, tzinfo=config.TZ), **changes) -> dict:
+    """A Model Y reading, as tesla_fleet.get_car returns it."""
+    return {"battery_pct": 45, "limit_pct": 80, "range_miles": 147, "plugged_in": True, "at_limit": False,
+            "odometer": 1234.4, "tires_psi": [42, 42, 41, 42], "low_tires": [], "update": None,
+            "as_of": as_of.isoformat(), **changes}
+
+
 class MockedCycle:
     """Neutralises hardware, notifications, and network for control-loop tests."""
 

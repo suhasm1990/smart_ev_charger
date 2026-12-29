@@ -14,7 +14,7 @@ from core import goal as charge_goal
 from dashboard import data as dashboard_data
 from reporting import weekly_report
 from services import sheets_db
-from tests.helpers import MockedCycle, charger, powerwall
+from tests.helpers import MockedCycle, charger, powerwall, tesla
 
 NOW = datetime(2026, 12, 28, 18, 0, tzinfo=config.TZ)
 
@@ -118,7 +118,7 @@ class TestPlugInQuestion(CarTestCase):
     def test_the_tesla_answers_instead_of_the_user(self):
         for plugged_in, car in ((True, "Model Y"), (False, "Prologue")):
             state.last_plug = None
-            reading = {"battery_pct": 45, "limit_pct": 80, "plugged_in": plugged_in}
+            reading = tesla(plugged_in=plugged_in)
             with mock.patch.object(main.tesla_fleet, "get_car", return_value=reading):
                 calls = self.ask(charger(plugged_in=False), charger())
             self.assertIn(f"{car} plugged in", calls[0].args[0])
@@ -126,9 +126,12 @@ class TestPlugInQuestion(CarTestCase):
             self.assertEqual(cars.current_car(), car)
 
     def test_car_message_offers_access_or_shows_the_battery(self):
-        reading = {"battery_pct": 45, "limit_pct": 80, "range_miles": 147, "as_of": NOW.isoformat()}
+        reading = tesla(low_tires=["rear left"], update="2026.44.3")
         with mock.patch.object(telegram_bot.tesla_fleet, "get_car", return_value=reading):
-            self.assertIn("Model Y 45% · limit 80% · ~147 mi (as of Mon 6:00 PM)", telegram_bot.car_text())
+            text = telegram_bot.car_text()
+        for part in ("Model Y 45% · limit 80% · ~147 mi (as of Mon 6:00 PM)", "42 · 42 · 41 · 42 psi",
+                     "Low: rear left", "1,234 mi on the odometer", "2026.44.3"):
+            self.assertIn(part, text)
         with mock.patch.object(telegram_bot.tesla_fleet, "get_car", return_value=None), \
              mock.patch.object(telegram_bot.tesla_fleet, "car_access_denied", True):
             self.assertIn("let this app read your Tesla</a>", telegram_bot.car_text())

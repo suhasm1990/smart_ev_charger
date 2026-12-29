@@ -24,6 +24,7 @@ from core.tou import (
     provider_label,
     weekday_schedule_description,
 )
+from reporting import odometer
 from reporting.csv_logger import get_daily_charging_cost as calc_cost
 from reporting.csv_logger import get_energy_saving_advice as calc_advice
 from reporting.csv_logger import get_home_energy_summary as calc_home_summary
@@ -130,7 +131,7 @@ def get_system_status() -> str:
             f"AUTO_MODE: Inside the charge window ({config.ALLOWED_CHARGE_START_HOUR}:00-"
             f"{config.ALLOWED_CHARGE_END_HOUR}:00), charging starts when the Powerwall is at or above "
             f"{config.BATTERY_START_PCT}% and stops when it drops below {config.BATTERY_STOP_PCT}% or the window ends. "
-            "Solar readings do not start or stop it. Night charging happens only for a miles goal, at the cheapest rate."
+            "Solar readings do not start or stop it. Night charging happens only for a charging goal, at the cheapest rate."
         ),
         "manual_guard_stop_battery_pct": state.manual_guard_stop_battery_pct,
         "manual_guard_stop_time": state.manual_guard_stop_time.isoformat() if state.manual_guard_stop_time else None,
@@ -601,21 +602,92 @@ def set_miles_goal(miles: float, deadline: str, car: str = "") -> str:
         car: 'Model Y' (the Tesla) or 'Prologue' (the Honda). Leave empty if not said: the car on the charger.
     """
     now = datetime.now(config.TZ)
-    text = (deadline or "").strip()
     try:
-        if len(text) == 10:  # date only -> end of that day
-            parsed = datetime.strptime(text, "%Y-%m-%d").replace(hour=23, minute=59)
-        else:
-            parsed = datetime.strptime(text, "%Y-%m-%d %H:%M")
-        goal = charge_goal.set_goal(float(miles), parsed.replace(tzinfo=config.TZ), now,
+        goal = charge_goal.set_goal(float(miles), _deadline(deadline), now,
                                     _car_named(car) if car else cars.current_car())
     except (TypeError, ValueError) as e:
-        return f"Error: {e}. Current local time is {now:%Y-%m-%d %H:%M %A}; pass deadline as 'YYYY-MM-DD HH:MM'."
+        return _goal_error(e, now)
     _trigger_cycle()
     kwh = goal["miles"] / cars.miles(goal["car"], 1)
     return (f"Success: Goal set to add {goal['miles']:.0f} miles to the {goal['car']} (~{kwh:.1f} kWh) by "
-            f"{goal['deadline']:%A %b %d %H:%M}. Solar is used first; night charging at the cheapest rate "
-            f"only covers what solar is not expected to provide in time.")
+            f"{goal['deadline']:%A %b %d %H:%M}. {_goal_outlook(goal, now)}")
+
+
+def set_battery_goal(target_pct: float, deadline: str) -> str:
+    """Sets a goal to bring the Model Y (the Tesla) to a battery level by a deadline, e.g. "Tesla to 80% by 7 AM".
+    Not for the Prologue, whose battery can't be read: use set_miles_goal for it. Replaces any active goal.
+
+    Args:
+        target_pct: Battery percentage to reach, up to 100.
+        deadline: Local deadline as 'YYYY-MM-DD HH:MM' (24-hour). If no time is given, use 07:00 on the next morning.
+    """
+    now = datetime.now(config.TZ)
+    car = tesla_fleet.get_car(max_age_s=0)
+    if not car:
+        return "Error: the Model Y's battery can't be read right now. Try again later, or set a miles goal instead."
+    try:
+        goal = charge_goal.set_battery_goal(float(target_pct), _deadline(deadline), now, car["battery_pct"])
+    except (TypeError, ValueError) as e:
+        return _goal_error(e, now)
+    _trigger_cycle()
+    reply = (f"Success: Goal set to bring the Model Y from {car['battery_pct']}% to {goal['target_pct']:.0f}% "
+             f"(~{cars.model_y_kwh(goal['target_pct'] - car['battery_pct']):.0f} kWh) by "
+             f"{goal['deadline']:%A %b %d %H:%M}. {_goal_outlook(goal, now)}")
+    if car["limit_pct"] < goal["target_pct"]:
+        reply += (f" WARNING: the car's own charge limit is {car['limit_pct']}%, so it will stop there. "
+                  f"Raise the limit in the Tesla app.")
+    return reply
+
+
+def _deadline(text: str) -> datetime:
+    """'YYYY-MM-DD HH:MM', or a date alone for the end of that day, in local time."""
+    text = (text or "").strip()
+    if len(text) == 10:
+        text += " 23:59"
+    return datetime.strptime(text, "%Y-%m-%d %H:%M").replace(tzinfo=config.TZ)
+
+
+def _goal_error(e: Exception, now: datetime) -> str:
+    return f"Error: {e}. Current local time is {now:%Y-%m-%d %H:%M %A}; pass deadline as 'YYYY-MM-DD HH:MM'."
+
+
+def _goal_outlook(goal: dict, now: datetime) -> str:
+    """How the goal will be met, and a warning when the cheap hours before the deadline are too few."""
+    text = (f"Solar is used first; night charging at the cheapest rate only covers what solar is not expected to "
+            f"provide in time, and pauses while the Powerwall is below {config.BATTERY_STOP_PCT:g}%.")
+    needed = charge_goal.night_kwh_needed(now, goal, charge_goal.progress(goal)["remaining_kwh"])
+    cheap = charge_goal.cheap_kwh_until(now, goal["deadline"])
+    if needed > cheap:
+        text += (f" WARNING: about {needed:.0f} kWh is needed beyond solar but only about {cheap:.0f} kWh fits in the "
+                 f"cheap hours before the deadline. /full charges faster, at any rate.")
+    return text
+
+
+def set_plug_reminder(battery_pct: float, hour: int = None) -> str:
+    """Changes the evening reminder to plug in the Model Y when its battery is low.
+
+    Args:
+        battery_pct: Remind when the battery is below this percentage; 0 turns the reminder off.
+        hour: Optional hour (0-23) of the evening check. Only pass if explicitly requested.
+    """
+    try:
+        pct, at = float(battery_pct), config.PLUG_REMINDER_HOUR if hour is None else int(hour)
+    except (TypeError, ValueError):
+        return "Error: battery_pct and hour must be numbers."
+    if not (0 <= pct <= 100 and 0 <= at <= 23):
+        return "Error: battery_pct must be 0-100 and hour 0-23."
+    config.update(PLUG_REMINDER_PCT=pct, PLUG_REMINDER_HOUR=at)
+    return f"Success: The Model Y is checked at {at}:00; reminder below {pct:g}%." if pct else "Success: Plug-in reminder off."
+
+
+def get_real_cost_per_mile(period: str = "this_month") -> str:
+    """The Model Y's real cost per mile and mi/kWh, from its odometer and battery instead of the EPA estimate.
+
+    Args:
+        period: e.g. 'this_week', 'last_week', 'this_month', 'last_month' or 'YYYY-MM-DD'.
+    """
+    result = odometer.real_cost(period)
+    return json.dumps(result) if result else "Not enough odometer readings with driving in that period yet."
 
 
 def _car_named(name: str) -> str:
@@ -664,10 +736,10 @@ def car_buttons(ts: int) -> telebot.types.InlineKeyboardMarkup:
 
 
 def get_miles_goal() -> str:
-    """Shows the active miles goal: miles added so far, miles remaining, the deadline, and how much may be charged at night."""
+    """Shows the active miles or battery goal: progress, what remains, the deadline, and how much may be charged at night."""
     goal = charge_goal.get_goal()
     if goal is None:
-        return "No miles goal is active."
+        return "No charging goal is active."
     prog = charge_goal.progress(goal)
     night = charge_goal.night_kwh_needed(datetime.now(config.TZ), goal, prog["remaining_kwh"])
     return json.dumps({
@@ -679,13 +751,13 @@ def get_miles_goal() -> str:
 
 
 def clear_miles_goal() -> str:
-    """Cancels the active miles goal, so night charging stops and only solar charging continues."""
+    """Cancels the active miles or battery goal, so night charging stops and only solar charging continues."""
     if charge_goal.get_goal() is None:
-        return "No miles goal was active."
+        return "No charging goal was active."
     if not charge_goal.clear_goal():
         return "Error: Failed to clear the goal. Please check the Google Sheets integration."
     _trigger_cycle()
-    return "Success: Miles goal cancelled."
+    return "Success: Charging goal cancelled."
 
 
 def trigger_daily_agent() -> str:
@@ -798,6 +870,14 @@ def car_text() -> str:
     tesla = tesla_fleet.get_car(0 if tesla_fleet.car_access_denied else tesla_fleet.CAR_MAX_AGE_S)
     if tesla:
         text += f"\n🔋 {_model_y_text(tesla)}"
+        if tesla["tires_psi"]:
+            text += f"\n🛞 {' · '.join(map(str, tesla['tires_psi']))} psi (front left, front right, rear left, rear right)"
+        if tesla["low_tires"]:
+            text += f"\n⚠️ Low: {', '.join(tesla['low_tires'])}"
+        if tesla["odometer"]:
+            text += f"\n🛣 {tesla['odometer']:,.0f} mi on the odometer"
+        if tesla["update"]:
+            text += f"\n⬆️ Software update {html.escape(tesla['update'])} is waiting"
     elif tesla_fleet.car_access_denied:
         text += (f"\n\nTo recognise the Model Y by itself, "
                  f"<a href=\"{html.escape(tesla_fleet.car_access_url())}\">let this app read your Tesla</a>, then send "
@@ -885,7 +965,7 @@ TOOLS = [
     set_battery_thresholds, set_blackout_hours, set_override_mode,
     start_charging, stop_charging, set_charger_amperage, manage_custom_alert,
     switch_llm_model, trigger_daily_agent, add_agent_instruction,
-    set_miles_goal, get_miles_goal, clear_miles_goal, set_plugged_in_car,
+    set_miles_goal, set_battery_goal, set_plug_reminder, get_real_cost_per_mile, get_miles_goal, clear_miles_goal, set_plugged_in_car,
     run_antigravity_dev_task, restart_and_update_application,
 ]
 
@@ -898,7 +978,8 @@ SYSTEM_INSTRUCTION = (
     "- Charger control: Call 'start_charging' (use 32A for full/maximum power, 20A otherwise) or 'stop_charging'. Only pass stop_battery_pct, stop_at_hour, or duration_hours if explicitly asked.\n"
     "- Thresholds & blackout: Call 'set_battery_thresholds', 'set_blackout_hours', or 'set_override_mode'.\n"
     "- Miles goals: when the user asks to add miles/range by a time (e.g. 'add 100 miles by tomorrow', 'within 2 days'), call 'set_miles_goal'; use 'get_miles_goal' for progress and 'clear_miles_goal' to cancel. Work out the deadline from the current local time given at the start of each message.\n"
-    "- Two cars share the charger: Model Y (the Tesla) and Prologue (the Honda). When the user says which one is plugged in, call 'set_plugged_in_car'. Totals per car are in 'by_car' from 'get_daily_charging_cost'.\n"
+    "- Battery goals: when the user wants the Tesla at a percentage (e.g. 'Tesla to 80% by 7 AM'), call 'set_battery_goal'; repeat any WARNING it returns. 'get_miles_goal' and 'clear_miles_goal' work for it too.\n"
+    "- Two cars share the charger: Model Y (the Tesla) and Prologue (the Honda). When the user says which one is plugged in, call 'set_plugged_in_car'. Totals per car are in 'by_car' from 'get_daily_charging_cost'. For the Tesla's real cost per mile or efficiency call 'get_real_cost_per_mile'; for its plug-in reminder 'set_plug_reminder'.\n"
     "- Alerts & models: Call 'manage_custom_alert' or 'switch_llm_model'.\n"
     "- Daily planner & system: Call 'trigger_daily_agent', 'generate_monthly_report', 'read_application_logs', 'read_source_code', or 'restart_and_update_application'.\n\n"
     "CRITICAL OPERATIONAL RULES:\n"
@@ -967,6 +1048,7 @@ HELP_TEXT = (
     "• <i>'Why did charging stop last time?'</i>\n"
     "• <i>'What are the peak and partial peak timings?'</i>\n"
     "• <i>'Switch model to nvidia'</i> or <i>'Use gemini pro'</i>\n"
+    "• <i>'Tesla to 80% by 7 AM'</i>\n"
     "• <i>'Charge with full power'</i>\n"
     "• <i>'Stop charging when battery goes below 40%'</i>\n"
     "• <i>'Turn on manual mode'</i>\n\n"

@@ -22,6 +22,7 @@ from core import (
     state,
 )
 from core import goal as charge_goal
+from core.tou import is_cheapest_period
 from dashboard import record_live, start_dashboard_server
 from reporting import (
     energy_history,
@@ -33,6 +34,7 @@ from reporting import (
     log_netzero,
     log_to_csv,
     notify,
+    odometer,
 )
 from services import (
     ChargePointStartError,
@@ -200,6 +202,8 @@ def _end_full_charge(cp_status: dict):
     The car stays plugged in, so no stop is sent: ChargePoint keeps the session
     as fully charged until unplugged, which also keeps auto mode from restarting.
     """
+    if cars.current_car() == "Model Y":
+        tesla_fleet.get_car(max_age_s=0)  # the final battery level, for a battery goal and the dashboard
     message = f"🔋 <b>{cars.current_car()} fully charged</b>\nSession: {_session_summary(cp_status, get_session_minutes())}"
     state.end_session("Car fully charged")
     if config.MANUAL_MODE_OVERRIDE == "manual":
@@ -227,6 +231,7 @@ def _ask_which_car(cp_status: dict, now: datetime):
     if (last == "unplugged" and plug != "unplugged") or (last, plug) == ("full", "plugged"):
         ts, tesla = int(now.timestamp()), tesla_fleet.get_car(max_age_s=0)
         if tesla:
+            odometer.record(tesla)
             car = "Model Y" if tesla["plugged_in"] else "Prologue"
             text = f"🔌 <b>{car} plugged in</b>"
             if tesla["plugged_in"]:
@@ -238,6 +243,36 @@ def _ask_which_car(cp_status: dict, now: datetime):
         cars.set_car(ts, car)
         notify(text,
                buttons=[(name, f"car:{ts}:{name}") for name in cars.CARS])
+
+
+def _evening_car_check(now: datetime):
+    """Once an evening: logs the Model Y's odometer, reminds to plug it in, and reports tires and updates."""
+    today = now.strftime("%Y-%m-%d")
+    if now.hour != config.PLUG_REMINDER_HOUR or state.last_evening_check_date == today:
+        return
+    state.last_evening_check_date = today
+    car = tesla_fleet.get_car(max_age_s=0)
+    if not car:
+        return
+    odometer.record(car)
+    if car["battery_pct"] < config.PLUG_REMINDER_PCT and not car["plugged_in"]:
+        notify(f"🔌 <b>Plug in the Model Y tonight?</b>\nBattery {car['battery_pct']}% (~{car['range_miles']} mi) "
+               f"and not plugged in, as of {datetime.fromisoformat(car['as_of']):%a %-I:%M %p}.")
+    if car["odometer"] is None:
+        return  # stored data without the tire and software part
+    health = _car_health(car)
+    if health and health != state.last_car_health:  # each problem once, not every evening
+        notify(f"🚗 <b>Model Y needs attention</b>\n{health}")
+    state.last_car_health = health
+
+
+def _car_health(car: dict) -> str:
+    lines = []
+    if car["low_tires"]:
+        lines.append(f"🛞 Low tire pressure: {', '.join(car['low_tires'])}. /car shows the pressures.")
+    if car["update"]:
+        lines.append(f"⬆️ Software update {car['update']} is waiting; install it from the Tesla app.")
+    return "\n".join(lines)
 
 
 def _touch_heartbeat():
@@ -276,6 +311,10 @@ def run_cycle():
         except Exception as e:
             log_chargepoint.warning(f"Failed to get charger status: {e}")
             cp_status = {}
+        try:
+            _evening_car_check(now)
+        except Exception as e:
+            log.warning(f"Evening Model Y check failed: {e}")
         record_live(stats, cp_status, now)
 
         if check_manual_mode():
@@ -300,7 +339,7 @@ def run_cycle():
             _touch_heartbeat()
             return
 
-        stats["goal_night_kwh"] = _goal_night_kwh(now, plugged_in=stats.get("is_plugged_in", True))
+        stats["goal_night_kwh"] = _goal_night_kwh(now, stats.get("is_plugged_in", True), stats["battery_pct"])
         action, reason = evaluate(stats, now)
         if action == "start" and not cp_status:
             action, reason = "hold", "ChargePoint unreachable, so the plug state is unknown"
@@ -366,37 +405,46 @@ def run_cycle():
         _note_api_failure(f"Encountered repeated cycle errors ({type(e).__name__})")
 
 
-def _goal_night_kwh(now: datetime, plugged_in: bool = True) -> float:
-    """Tracks the miles goal: clears it once met or expired, else returns the kWh
+def _goal_night_kwh(now: datetime, plugged_in: bool = True, powerwall_pct: float = 100.0) -> float:
+    """Tracks the charging goal: clears it once met or expired, else returns the kWh
     it still needs beyond expected solar (which the decision may charge at night)."""
     try:
         goal = charge_goal.get_goal()
         if goal is None:
             return 0.0
         prog = charge_goal.progress(goal)
+        if prog["remaining_kwh"] <= 0 and not prog["met"]:
+            tesla_fleet.get_car()  # by the meter the battery should be there: let the car confirm
+            prog = charge_goal.progress(goal)
         summary = charge_goal.describe(goal, prog)
-        if prog["remaining_kwh"] <= 0:
+        if prog["met"]:
             charge_goal.clear_goal()
             log.info(f"GOAL MET | {summary}")
-            notify(f"🎯 <b>Miles goal reached</b>\n{goal['car']}: added {prog['added_miles']:.0f} of {goal['miles']:.0f} miles.")
+            notify(f"🎯 <b>Charging goal reached</b>\n{summary}.")
             return 0.0
         if now >= goal["deadline"]:
             charge_goal.clear_goal()
             log.info(f"GOAL EXPIRED | {summary}")
-            notify(f"⏰ <b>Miles goal deadline passed</b>\n{summary}.")
+            notify(f"⏰ <b>Charging goal deadline passed</b>\n{summary}.")
             return 0.0
         # A goal cannot progress without its car on the charger: say so once a day.
         car_ready = plugged_in and cars.current_car() == goal["car"]
         today = now.strftime("%Y-%m-%d")
         if not car_ready and state.last_goal_plug_alert_date != today:
             state.last_goal_plug_alert_date = today
-            notify(f"🔌 <b>Plug in the {goal['car']}</b>\nYour miles goal can't progress without it: {summary}.\n"
+            notify(f"🔌 <b>Plug in the {goal['car']}</b>\nYour charging goal can't progress without it: {summary}.\n"
                    f"Already plugged in? Send /car.")
         if plugged_in and not car_ready:
             return 0.0  # never charge the other car at night for this goal
-        return charge_goal.night_kwh_needed(now, goal, prog["remaining_kwh"])
+        needed = charge_goal.night_kwh_needed(now, goal, prog["remaining_kwh"])
+        if (needed > 0 and plugged_in and is_cheapest_period(now) and powerwall_pct < config.BATTERY_STOP_PCT
+                and state.last_goal_pause_alert != goal["deadline"]):
+            state.last_goal_pause_alert = goal["deadline"]
+            notify(f"⏸ <b>Charging goal paused</b>\nThe Powerwall is at {powerwall_pct:.0f}%, below its "
+                   f"{config.BATTERY_STOP_PCT:g}% stop level. {summary}.\nSend /full to charge anyway.")
+        return needed
     except Exception as e:
-        log.warning(f"Miles goal check failed: {e}")
+        log.warning(f"Charging goal check failed: {e}")
         return 0.0
 
 

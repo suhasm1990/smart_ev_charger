@@ -61,7 +61,7 @@ def _live_or_last_row() -> tuple[dict, dict, datetime | None]:
 
 
 def _goal_text() -> str | None:
-    """The active miles goal as "40 of 100 miles added; ...", or None."""
+    """The active charging goal as "40 of 100 miles added; ...", or None."""
     try:
         goal = charge_goal.get_goal()
         return charge_goal.describe(goal, charge_goal.progress(goal)) if goal else None

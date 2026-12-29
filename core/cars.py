@@ -26,6 +26,11 @@ def miles(car: str, kwh: float) -> float:
     return kwh * getattr(config, CARS[car])
 
 
+def model_y_kwh(battery_pct: float) -> float:
+    """Charger kWh (losses included) behind this many percent of the Model Y's battery."""
+    return battery_pct / 100 * config.MODEL_Y_RANGE_MILES / miles("Model Y", 1)
+
+
 def plug_log() -> dict[int, str]:
     """Plug-in time (epoch seconds) -> car, oldest first."""
     from services.sheets_db import get_settings

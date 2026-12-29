@@ -74,7 +74,7 @@ def evaluate(stats: dict, now: datetime) -> tuple[str, str]:
             )
         return "hold", f"Battery {battery_pct}% < {cfg.BATTERY_STOP_PCT}% (need {cfg.BATTERY_START_PCT}% to restart)"
 
-    # A miles goal that solar won't cover may also charge in the day's cheapest
+    # A charging goal that solar won't cover may also charge in the day's cheapest
     # hours, outside today's charge window.
     goal_kwh = stats.get("goal_night_kwh", 0.0)
     goal_charging = goal_kwh > 0 and is_cheapest_period(now)
@@ -93,7 +93,7 @@ def evaluate(stats: dict, now: datetime) -> tuple[str, str]:
     # ── 3. Powerwall thresholds ─────────────────────────────────────────────
     # Inside the window only the Powerwall % decides: start at or above the
     # start %, keep going until it drops below the stop % (checked above).
-    goal_note = f"Miles goal: {goal_kwh:.1f} kWh still needed; charging at the cheapest rate"
+    goal_note = f"Charging goal: {goal_kwh:.1f} kWh still needed; charging at the cheapest rate"
     if charging:
         if not in_window:
             return "hold", goal_note

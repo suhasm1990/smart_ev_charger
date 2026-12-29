@@ -33,6 +33,9 @@ class StateSnapshot:
     last_grid_export_alert_date: str | None = None
     last_manual_grid_alert: str | None = None
     last_goal_plug_alert_date: str | None = None
+    last_goal_pause_alert: datetime | None = None  # deadline of the goal already reported as paused
+    last_evening_check_date: str | None = None
+    last_car_health: str = ""  # tire and update notice already sent
     last_plug: str | None = None  # "unplugged", "plugged" or "full" at the last charger reading
     last_start_notice: str | None = None  # last start-rejection alert, so it is not repeated every cycle
     # Manual-mode guardrails, both optional and cleared on return to auto.

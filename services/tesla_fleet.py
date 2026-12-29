@@ -170,6 +170,10 @@ CAR_MAX_AGE_S = 1800
 # The Powerwall comes first: car reads stop at this share of the monthly call budget.
 _CAR_BUDGET_SHARE = 0.8
 
+_TIRES = {"fl": "front left", "fr": "front right", "rl": "rear left", "rr": "rear right"}
+_PSI_PER_BAR = 14.504
+_UPDATE_WAITING = ("available", "scheduled", "downloading_wifi_wait")
+
 _vin: str | None = None
 _car: dict | None = None  # the newest reading
 _car_read_at: float | None = None  # last attempt, so a failing read is not repeated every cycle either
@@ -182,7 +186,7 @@ def last_car() -> dict | None:
 
 
 def get_car(max_age_s: float = CAR_MAX_AGE_S) -> dict | None:
-    """The Model Y's battery, charge limit, range and plug state, or None when it can't be read.
+    """The Model Y's battery, charge limit, range, plug state, odometer, tires and pending update, or None when it can't be read.
 
     Never wakes the car: when it is asleep, Tesla's last stored data is used.
     """
@@ -212,17 +216,25 @@ def _read_car() -> dict | None:
             return None
         _vin = cars[0]["vin"]
     try:
-        data = _get(f"/vehicles/{_vin}/vehicle_data", params={"endpoints": "charge_state"})
+        data = _get(f"/vehicles/{_vin}/vehicle_data", params={"endpoints": "charge_state;vehicle_state"})
     except requests.HTTPError as e:
         if e.response.status_code != 408:  # 408: asleep or offline
             raise
         data = _get(f"/vehicles/{_vin}/vehicle_data_cached")
     charge = data["charge_state"]
+    vehicle = data.get("vehicle_state") or {}  # stored data may leave parts out
+    tires = [vehicle.get(f"tpms_pressure_{t}") for t in _TIRES]
+    update = vehicle.get("software_update") or {}
     return {
         "battery_pct": charge["battery_level"],
         "limit_pct": charge["charge_limit_soc"],
         "range_miles": round(charge["battery_range"]),
         "plugged_in": charge["charging_state"] != "Disconnected",
+        "at_limit": charge["charging_state"] == "Complete",
+        "odometer": vehicle.get("odometer"),
+        "tires_psi": [round(bar * _PSI_PER_BAR) for bar in tires] if all(tires) else None,
+        "low_tires": [name for t, name in _TIRES.items() if vehicle.get(f"tpms_soft_warning_{t}")],
+        "update": update["version"].strip() if update.get("status") in _UPDATE_WAITING else None,
         "as_of": datetime.fromtimestamp(charge["timestamp"] / 1000, config.TZ).isoformat(),
     }
 

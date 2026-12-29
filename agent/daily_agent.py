@@ -46,11 +46,11 @@ at {charger_kw} kW until the Powerwall falls below battery_stop_pct or the windo
 not start or stop it: whatever the charger draws beyond the current solar surplus comes from the Powerwall.
 • Once stopped at battery_stop_pct, it restarts only after the Powerwall refills to battery_start_pct.
 • The window must be daytime, {earliest}:00 at the earliest, ending by {latest_end}:00 (on-peak starts then).
-• Night charging happens only for a user's miles goal, only at the day's cheapest rate, and it also stops \
+• Night charging happens only for a user's charging goal, only at the day's cheapest rate, and it also stops \
 below battery_stop_pct.
 • Charging always stops below the {low_reserve}% critical Powerwall reserve.
 
-Miles goal: {goal}
+Charging goal: {goal}
 
 Utility rates today ({rate_plan}, delivered price incl. surcharges):
 {rate_table}
@@ -216,7 +216,7 @@ def _goal_text() -> str:
         goal = charge_goal.get_goal()
         return charge_goal.describe(goal, charge_goal.progress(goal)) if goal else "none"
     except Exception as e:
-        log.warning(f"Daily agent could not read the miles goal: {e}")
+        log.warning(f"Daily agent could not read the charging goal: {e}")
         return "unavailable"
 
 
@@ -345,7 +345,7 @@ def run_daily_agent() -> bool:
             f"• <b>Night Blackout</b>: cleared (was {blackout[0]}:00 - {blackout[1]}:00) so it can't block the charge window\n"
             if blackout[0] != blackout[1] else ""
         )
-        goal_note = f"• <b>Miles Goal</b>: {goal}\n" if goal not in ("none", "unavailable") else ""
+        goal_note = f"• <b>Charging Goal</b>: {goal}\n" if goal not in ("none", "unavailable") else ""
 
         # Only clear the instruction once it has actually been acted on.
         if instruction:
@@ -369,7 +369,7 @@ def run_daily_agent() -> bool:
             f"• <b>Battery Start/Stop</b>: {config.BATTERY_START_PCT}% / {config.BATTERY_STOP_PCT}%\n"
             f"• <b>Charge Window</b>: {config.ALLOWED_CHARGE_START_HOUR}:00 - {config.ALLOWED_CHARGE_END_HOUR}:00\n"
             f"• <b>Charging</b>: starts in the window when the Powerwall is ≥{config.BATTERY_START_PCT}%, "
-            f"stops below {config.BATTERY_STOP_PCT}% or when the window ends; night charging only for a miles goal\n"
+            f"stops below {config.BATTERY_STOP_PCT}% or when the window ends; night charging only for a charging goal\n"
             f"{goal_note}{blackout_note}\n"
             f"💡 <b>Energy Suggestion for Today</b>:\n<i>{plan.get('daily_suggestion', '')}</i>\n\n"
             f"<i>{plan.get('reasoning', '')}</i>\n\n"

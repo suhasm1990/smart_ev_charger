@@ -168,13 +168,13 @@ class TestMilesGoalNightCharging(DecisionCase):
     def test_goal_starts_outside_the_window_at_the_cheapest_rate(self):
         action, reason = evaluate(stats(30.0, solar_kw=0.0, surplus_kw=-0.4, goal_night_kwh=12.0), WEDNESDAY_23H)
         self.assertEqual(action, "start")
-        self.assertIn("Miles goal", reason)
+        self.assertIn("Charging goal", reason)
 
     def test_goal_keeps_charging_overnight(self):
         self.charging()
         action, reason = evaluate(stats(60.0, solar_kw=0.0, surplus_kw=-5.2, goal_night_kwh=12.0), WEDNESDAY_23H)
         self.assertEqual(action, "hold")
-        self.assertIn("Miles goal", reason)
+        self.assertIn("Charging goal", reason)
 
     def test_goal_never_charges_on_peak(self):
         action, _ = evaluate(stats(60.0, solar_kw=0.0, surplus_kw=-0.4, goal_night_kwh=12.0),
