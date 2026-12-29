@@ -54,7 +54,7 @@ class TestPrompt(PlannerTestCase):
 
     def test_prompt_includes_the_miles_goal(self):
         prompt = daily_agent.build_prompt(WEEKDAY, NO_HISTORY, {}, "", goal="40 of 100 miles added")
-        self.assertIn("Miles goal: 40 of 100 miles added", prompt)
+        self.assertIn("Charging goal: 40 of 100 miles added", prompt)
 
     def test_ranges_merge_contiguous_hours(self):
         self.assertEqual(daily_agent._format_ranges([9, 10, 11, 14]), "09:00-12:00, 14:00-15:00")
@@ -146,7 +146,7 @@ class TestMilesGoal(unittest.TestCase):
         self.added_kwh = 5.0  # 14 miles >= 10
         self.assertEqual(main._goal_night_kwh(self.NOW), 0.0)
         self.assertNotIn("CHARGE_GOAL", self.store)
-        self.assertIn("Miles goal reached", self.notes[0])
+        self.assertIn("Charging goal reached", self.notes[0])
 
     def test_cycle_clears_an_expired_goal(self):
         charge_goal.set_goal(100, self.NOW + timedelta(hours=1), self.NOW)

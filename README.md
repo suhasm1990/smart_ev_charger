@@ -20,6 +20,17 @@ and 17:00 (the start of on-peak).
 **Miles goals** (*"add 100 miles by tomorrow"*): the window is used first; only the shortfall charges at the
 cheapest night rate. The goal clears itself when met or expired.
 
+**Battery goals** (*"Tesla to 80% by 7 AM"*): the same, but measured from the Model Y's own battery reading. The goal is
+a minimum: solar charging may continue up to the car's own charge limit, which also caps the goal. Goal charging at night
+pauses while the Powerwall is below its stop %; you are told once, and `/full` overrides it. One goal is active at a time.
+
+**Evening Model Y check.** At 20:00 one reading is used to remind you to plug in if the battery is under 40% and unplugged,
+and to report a low-tire warning or a waiting software update (once each). Change it with *"remind me below 50% at 9 PM"*.
+
+**Real cost per mile.** The odometer is logged each evening and at each plug-in. The weekly report, or *"what does the
+Tesla really cost per mile?"*, compares it with the energy charged at home, corrected for the battery level. Stretches with
+charging away from home are detected and left out. Solar and Powerwall energy count as free, as elsewhere in the app.
+
 **Two cars, one charger.** ChargePoint can't tell the Model Y from the Prologue, so each plug-in sends a Telegram
 question with a button per car (swaps are noticed at the next 15-minute check; use `/car` if one was missed).
 Until you answer, it counts as the last car. A late or corrected answer also fixes the energy already logged. Sessions,
@@ -28,9 +39,10 @@ charges at night, the car it was set for. Everything before the first recorded p
 
 **Reading the Model Y.** Once allowed, the app asks the Tesla Fleet API at each plug-in whether the Model Y is the car
 connected, so the buttons are only for corrections, and shows its battery, limit and range in `/status`, `/car` and the
-dashboard. To allow it: enable the *Vehicle Information* scope for the app at developer.tesla.com, send `/car`, open
+dashboard (`/car` adds tires, odometer and pending update). To allow it: enable the *Vehicle Information* scope for the app at developer.tesla.com, send `/car`, open
 its link and approve, then send `/car` again. The stored Tesla token picks up the new access, so no rebuild is needed.
-The car is never woken, its location is not read, and it is read at most every 30 minutes plus once per plug-in; car
+The car is never woken, its location is not read, and it is read at most every 30 minutes, plus once per
+plug-in, full charge, new battery goal and evening; car
 reads stop at 80% of `TESLA_MONTHLY_CALL_BUDGET` so the Powerwall comes first.
 
 ## Quick start
@@ -61,6 +73,7 @@ For the NAS, `./deploy_nas.sh` builds the image on your Mac, streams it to the N
 | `/model` | Show or switch the AI model |
 | `/bill` | Monthly bill infographic |
 | *"Add 100 miles to the Tesla by tomorrow"* | Set a miles goal for one car (the one on the charger if you don't say) |
+| *"Tesla to 80% by 7 AM"* | Set a battery goal for the Model Y |
 | *"Charge at 32A until 16:00"* | Manual boost with an auto-stop (an hour already past means tomorrow) |
 | *"How many miles did I add today?"* | Miles, kWh and cost |
 | *"Alert me when the battery hits 80%"* | One-off custom alert |
@@ -98,7 +111,7 @@ Most are set in `.env` (see `.env.example`). These can be changed live and are s
 `BATTERY_START_PCT` / `BATTERY_STOP_PCT` / `BATTERY_LOW_RESERVE_PCT`, `ALLOWED_CHARGE_START_HOUR` / `END_HOUR`,
 `NIGHT_BLACKOUT_*`,
 `LLM_PROVIDER` / `LLM_MODEL`, `MANUAL_MODE_OVERRIDE`, `PROLOGUE_MILES_PER_KWH`, `MODEL_Y_MILES_PER_KWH`,
-`CHECK_INTERVAL_MINUTES`.
+`PLUG_REMINDER_PCT`, `PLUG_REMINDER_HOUR`, `CHECK_INTERVAL_MINUTES`.
 
 | Key `.env` values | Purpose |
 | :--- | :--- |
@@ -148,6 +161,7 @@ Telemetry is also written to `logs/charger_log.csv`, which is used when Sheets i
 | `core/config.py`, `core/state.py` | Settings (env → Sheets) and runtime state |
 | `core/cars.py` | Which car is on the charger, and miles per kWh for each |
 | `core/tou.py`, `core/goal.py`, `core/lifecycle.py` | Rates, miles goals, startup notice |
+| `reporting/odometer.py` | The Model Y's real mi/kWh and cost per mile |
 | `core/sensors.py` | Night-time clean-up of Powerwall readings (live and logged) |
 | `agent/daily_agent.py` | Morning planner prompt and validation |
 | `agent/telegram_bot.py`, `agent/llm_client.py` | Telegram bot, AI tools, model fallback |

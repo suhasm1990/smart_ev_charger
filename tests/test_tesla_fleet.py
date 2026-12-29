@@ -152,6 +152,24 @@ class TestModelY(_TeslaCase):
                          (62, 80, 203, True))
         self.assertEqual(get.call_count, 2)
 
+    def test_reads_odometer_tires_and_update_in_the_same_call(self):
+        body = self.data()
+        body["response"]["vehicle_state"] = {
+            "odometer": 1234.56, "tpms_pressure_fl": 2.9, "tpms_pressure_fr": 2.9, "tpms_pressure_rl": 2.4,
+            "tpms_pressure_rr": 2.9, "tpms_soft_warning_rl": True, "tpms_soft_warning_fl": False,
+            "software_update": {"status": "available", "version": " 2026.44.3"}}
+        with self.replies(_response(body=self.CARS), _response(body=body)) as get:
+            car = tesla_fleet.get_car()
+        self.assertEqual(get.call_args.kwargs["params"], {"endpoints": "charge_state;vehicle_state"})
+        self.assertEqual((car["odometer"], car["tires_psi"], car["low_tires"], car["update"]),
+                         (1234.56, [42, 42, 35, 42], ["rear left"], "2026.44.3"))
+
+    def test_stored_data_without_the_vehicle_part_still_gives_the_battery(self):
+        with self.replies(_response(body=self.CARS), _response(body=self.data("Complete"))):
+            car = tesla_fleet.get_car()
+        self.assertTrue(car["at_limit"])
+        self.assertEqual((car["odometer"], car["tires_psi"], car["low_tires"], car["update"]), (None, None, [], None))
+
     def test_a_sleeping_car_is_read_from_the_cache_and_never_woken(self):
         with self.replies(_response(body=self.CARS), _response(408), _response(body=self.data("Disconnected"))) as get:
             self.assertFalse(tesla_fleet.get_car()["plugged_in"])

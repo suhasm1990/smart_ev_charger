@@ -419,7 +419,7 @@ def clear_user_instruction() -> bool:
 
 
 def save_charge_goal(goal_json: str) -> bool:
-    """Stores the active miles goal (JSON) in the Settings tab."""
+    """Stores the active charging goal (JSON) in the Settings tab."""
     return _write_settings({"CHARGE_GOAL": goal_json})
 
 
@@ -429,5 +429,5 @@ def save_car_log(log_json: str) -> bool:
 
 
 def clear_charge_goal() -> bool:
-    """Removes the miles goal once it is met, expired, or cancelled."""
+    """Removes the charging goal once it is met, expired, or cancelled."""
     return _write_settings({}, remove={"CHARGE_GOAL"})

@@ -11,6 +11,7 @@ so the home load derived from it.
 from datetime import date, datetime, timedelta
 
 from core import config
+from reporting import odometer
 from reporting.csv_logger import (
     _ev_intervals_between,
     _resolve_date_range,
@@ -76,6 +77,14 @@ def _session_line(s: dict) -> str:
     return f"• {when} · {s['car']} · {s['energy_kwh']:.1f} kWh · ${s['cost']:.2f}"
 
 
+def _real_cost_lines(real: dict | None) -> list[str]:
+    if real is None:
+        return []
+    cost = "" if real["cents_per_mile"] is None else f" · <b>{real['cents_per_mile']:.1f}¢/mi</b>"
+    away = f" · {real['away_miles']:.0f} mi left out (charged elsewhere)" if real["away_miles"] else ""
+    return [f"🛣 Model Y by odometer: {real['miles']:.0f} mi · {real['miles_per_kwh']:.1f} mi/kWh{cost}{away}"]
+
+
 def weekly_report_text(period: str = "last_week") -> str:
     """The weekly report as Telegram HTML; `period` is 'last_week' or 'this_week'."""
     start, end, _ = _resolve_date_range(period, default="last_week")
@@ -99,6 +108,7 @@ def weekly_report_text(period: str = "last_week") -> str:
         ]
         lines += [f"• <b>{name}</b>: {c['kwh']:.1f} kWh · ~{c['miles']:.0f} mi · ${c['cost']:.2f}"
                   f" · {c['cost'] / c['miles'] * 100:.1f}¢/mi" for name, c in car["by_car"].items()]
+        lines += _real_cost_lines(odometer.real_cost(period))
     else:
         lines.append("No charging this week.")
     lines.append(f"vs previous week: {_change(car['kwh'], prev_car['kwh'], 'kWh')}, "
