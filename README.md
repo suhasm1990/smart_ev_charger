@@ -100,7 +100,7 @@ Most are set in `.env` (see `.env.example`). These can be changed live and are s
 | `LLM_MODEL`, `GEMINI_API_KEY`, `NVIDIA_API_KEY` | AI model (optional override; see below) |
 | `UTILITY_PROVIDER` | Rate plan: `MID` (default) or `PGE`. Any other name uses MID's energy rates with your own `UTILITY_*` fees |
 | `PUSHOVER_*`, `GITHUB_TOKEN` | Optional: Pushover notifications; dev-agent pull requests |
-| `POWERWALL_USABLE_KWH`, `EV_MILES_PER_KWH`, `MODEL_Y_MILES_PER_KWH` | 13.5 kWh, 3.53 mi/kWh (Prologue), 3.8 mi/kWh (Model Y) |
+| `POWERWALL_USABLE_KWH`, `EV_MILES_PER_KWH`, `MODEL_Y_MILES_PER_KWH` | 13.5 kWh, 3.53 mi/kWh (Prologue), 3.65 mi/kWh (Model Y Premium AWD) |
 | `TESLA_MONTHLY_CALL_BUDGET` | 4500 calls (about $9 of Tesla's $10 monthly credit); past it, live data uses NetZero until the 1st |
 
 **Metered energy history.** The charger pulls yesterday's 5-minute energy history once a night (one API call) into

@@ -87,7 +87,7 @@ class TestCarLog(CarTestCase):
              mock.patch.object(csv_logger, "datetime", wraps=datetime) as dt:
             dt.now.return_value = NOW
             text = weekly_report.weekly_report_text("this_week")
-        self.assertIn("<b>Model Y</b>: 20.0 kWh · ~76 mi", text)
+        self.assertIn("<b>Model Y</b>: 20.0 kWh · ~73 mi", text)
         self.assertIn("<b>Prologue</b>: 10.0 kWh · ~35 mi", text)
 
     def test_dashboard_month_is_split_by_car(self):
