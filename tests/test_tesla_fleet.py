@@ -122,6 +122,66 @@ class TestTokenRotation(_TeslaCase):
                 tesla_fleet._access_token(tesla_fleet._store(), force=False)
 
 
+class TestModelY(_TeslaCase):
+    CARS = {"response": [{"vin": "VIN1"}]}
+
+    def setUp(self):
+        super().setUp()
+        for name, value in (("_vin", None), ("_car", None), ("_car_read_at", None), ("car_access_denied", False)):
+            p = mock.patch.object(tesla_fleet, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(tesla_fleet._session, "post", return_value=_response(body=_token(2)))
+        self.refresh = p.start()
+        self.addCleanup(p.stop)
+
+    @staticmethod
+    def data(state="Charging"):
+        return {"response": {"charge_state": {
+            "battery_level": 62, "charge_limit_soc": 80, "battery_range": 203.4, "charging_state": state,
+            "timestamp": 1798525200000}}}
+
+    def replies(self, *responses):
+        return mock.patch.object(tesla_fleet._session, "get", side_effect=list(responses))
+
+    def test_reads_battery_and_plug_state_then_serves_it_from_memory(self):
+        with self.replies(_response(body=self.CARS), _response(body=self.data())) as get:
+            car = tesla_fleet.get_car()
+            self.assertEqual(tesla_fleet.get_car(), car)
+        self.assertEqual((car["battery_pct"], car["limit_pct"], car["range_miles"], car["plugged_in"]),
+                         (62, 80, 203, True))
+        self.assertEqual(get.call_count, 2)
+
+    def test_a_sleeping_car_is_read_from_the_cache_and_never_woken(self):
+        with self.replies(_response(body=self.CARS), _response(408), _response(body=self.data("Disconnected"))) as get:
+            self.assertFalse(tesla_fleet.get_car()["plugged_in"])
+        urls = [c.args[0] for c in get.call_args_list]
+        self.assertTrue(urls[-1].endswith("/vehicles/VIN1/vehicle_data_cached"))
+        self.assertFalse(any("wake" in u for u in urls))
+
+    def test_missing_access_is_reported_and_picked_up_after_a_token_refresh(self):
+        with self.replies(_response(403), _response(403)):
+            self.assertIsNone(tesla_fleet.get_car())
+        self.assertTrue(tesla_fleet.car_access_denied)
+        self.assertIn("vehicle_device_data", tesla_fleet.car_access_url())
+        with self.replies(_response(403), _response(body=self.CARS), _response(body=self.data())):
+            self.assertEqual(tesla_fleet.get_car(0)["battery_pct"], 62)
+        self.assertFalse(tesla_fleet.car_access_denied)
+
+    def test_failed_reads_are_not_repeated_and_hide_the_vin_from_the_log(self):
+        error = requests.ConnectionError("https://x/vehicles/VIN1/vehicle_data")
+        with self.replies(_response(body=self.CARS), error) as get, self.assertLogs("TESLA", "WARNING") as logs:
+            self.assertIsNone(tesla_fleet.get_car())
+            self.assertIsNone(tesla_fleet.get_car())
+        self.assertEqual(get.call_count, 2)
+        self.assertNotIn("VIN1", "".join(logs.output))
+
+    def test_car_reads_leave_budget_for_the_powerwall(self):
+        with mock.patch.object(tesla_fleet, "calls_this_month", return_value=3600), self.replies() as get:
+            self.assertIsNone(tesla_fleet.get_car())
+        get.assert_not_called()
+
+
 class TestBudgetAndFallback(_TeslaCase):
     def test_calls_are_counted_and_the_budget_stops_them(self):
         with mock.patch.object(config, "TESLA_MONTHLY_CALL_BUDGET", 2), \

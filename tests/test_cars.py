@@ -115,6 +115,24 @@ class TestPlugInQuestion(CarTestCase):
         self.assertEqual(calls[0].kwargs["buttons"], [(c, f"car:{ts}:{c}") for c in cars.CARS])
         self.assertEqual(cars.plug_log()[ts], "Model Y")
 
+    def test_the_tesla_answers_instead_of_the_user(self):
+        for plugged_in, car in ((True, "Model Y"), (False, "Prologue")):
+            state.last_plug = None
+            reading = {"battery_pct": 45, "limit_pct": 80, "plugged_in": plugged_in}
+            with mock.patch.object(main.tesla_fleet, "get_car", return_value=reading):
+                calls = self.ask(charger(plugged_in=False), charger())
+            self.assertIn(f"{car} plugged in", calls[0].args[0])
+            self.assertTrue(calls[0].kwargs["buttons"])
+            self.assertEqual(cars.current_car(), car)
+
+    def test_car_message_offers_access_or_shows_the_battery(self):
+        reading = {"battery_pct": 45, "limit_pct": 80, "range_miles": 147, "as_of": NOW.isoformat()}
+        with mock.patch.object(telegram_bot.tesla_fleet, "get_car", return_value=reading):
+            self.assertIn("Model Y 45% · limit 80% · ~147 mi (as of Mon 6:00 PM)", telegram_bot.car_text())
+        with mock.patch.object(telegram_bot.tesla_fleet, "get_car", return_value=None), \
+             mock.patch.object(telegram_bot.tesla_fleet, "car_access_denied", True):
+            self.assertIn("let this app read your Tesla</a>", telegram_bot.car_text())
+
     def test_no_question_after_a_restart_with_the_car_plugged_in(self):
         self.assertEqual(self.ask(charger(), charger(charging=True)), [])
 
