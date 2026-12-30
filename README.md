@@ -141,7 +141,8 @@ You can also send `/model <model name>` (e.g. `/model nvidia/nemotron-3.5-super-
 back to the code default. A new model gets one small test call first and is saved only if it answers; working
 models are listed under `/model` for one-tap reuse. For a model hosted by another company, put the provider first:
 `/model nvidia:moonshotai/kimi-k3.1-pro` (NVIDIA NIM, free with `NVIDIA_API_KEY`), `/model groq:openai/gpt-oss-120b`
-(`GROQ_API_KEY`) or `/model openrouter:qwen/qwen3-coder:free` (`OPENROUTER_API_KEY`). `/model free` lists the
+(`GROQ_API_KEY`) or `/model openrouter:qwen/qwen3-coder:free` (`OPENROUTER_API_KEY`). `/model openai` uses
+`gpt-6.1-sol` (`OPENAI_API_KEY`, a paid API unless the account has OpenAI's free daily tokens). `/model free` lists the
 free chat models of every provider with a key, live from their APIs, as buttons: tap one to test it and switch
 (`/model free groq` or `/model free kimi` narrows the list). Order of precedence: code default < `LLM_MODEL` in `.env` < Sheets Settings tab.
 If the primary keeps failing or its model is retired (404), `LLM_FALLBACK_PROVIDER` (default `gemini`) takes over
