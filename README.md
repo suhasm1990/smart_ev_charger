@@ -136,7 +136,8 @@ ChargePoint meter in the charger log.
 The provider is worked out from the model name, so a model name is all you ever set. To switch at runtime, send
 `/model <model name>` in Telegram (e.g. `/model nvidia/nemotron-3.5-super-vl-120b-a12b`); `/model default` goes
 back to the code default. A new model gets one small test call first and is saved only if it answers; working
-models are listed under `/model` for one-tap reuse. For a model hosted by another company, put the provider first:
+models are listed under `/model` for reuse. `/model` also shows the best free models your keys can use as buttons, ranked by
+their Artificial Analysis Intelligence Index (0-100, read live from OpenRouter's public model list); models without a score appear only in `/model free`. For a model hosted by another company, put the provider first:
 `/model nvidia:moonshotai/kimi-k3.1-pro` (NVIDIA NIM, free with `NVIDIA_API_KEY`), `/model groq:openai/gpt-oss-120b`
 (`GROQ_API_KEY`) or `/model openrouter:qwen/qwen3-coder:free` (`OPENROUTER_API_KEY`). `/model free` lists the
 free chat models of every provider with a key, live from their APIs, as buttons: tap one to test it and switch

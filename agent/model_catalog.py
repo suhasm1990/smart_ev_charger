@@ -4,6 +4,8 @@ Only providers whose API key is set are asked. Each list comes straight from the
 provider, so new free models appear without a code change; picking one still goes
 through the test call in switch_llm_model before it is saved.
 """
+import re
+
 import requests
 
 from agent.llm_client import PROVIDER_DEFAULTS
@@ -17,7 +19,11 @@ FREE_PROVIDERS = ("gemini", "nvidia", "groq", "openrouter")
 # test call, so nothing breaks.)
 _NOT_CHAT = ("embed", "rerank", "guard", "safety", "whisper", "tts", "orpheus", "reward",
              "image", "audio", "live", "parse", "clip", "ocr", "detector", "retriever",
-             "starcoder", "gliner", "pii", "cosmos", "calibration", "robotics", "banana")
+             "starcoder", "gliner", "pii", "cosmos", "calibration", "robotics", "banana", "transcribe")
+
+# Gemini families Google's pricing page lists as "Not available" on the free tier
+# (ai.google.dev/gemini-api/docs/pricing); with billing on, calls to them cost money.
+_GEMINI_PAID = ("pro", "carbon", "neon", "argon", "omni")
 
 
 def _get(url: str, key: str) -> dict:
@@ -37,7 +43,8 @@ def _gemini(key: str) -> list[str]:
     names = [m["name"].removeprefix("models/") for m in r.json().get("models", [])
              if "generateContent" in m.get("supportedGenerationMethods", [])]
     # No release dates here: Google's "-latest" aliases first, then a higher version first.
-    names = sorted((n for n in names if n.startswith("gemini")), reverse=True)
+    names = sorted((n for n in names if n.startswith("gemini")
+                    and not any(t in n.split("-") for t in _GEMINI_PAID)), reverse=True)
     return sorted(names, key=lambda n: not n.endswith("-latest"))
 
 
@@ -82,3 +89,46 @@ def free_models(word: str = "") -> list[tuple[str, list[str], Exception | None]]
         except Exception as e:
             result.append((provider, [], e))
     return result
+
+
+def benchmarks() -> dict[str, tuple[str, float]]:
+    """{model name: (display name, score)} from OpenRouter's public model list (no key needed).
+
+    The score is the Artificial Analysis Intelligence Index: several benchmarks
+    combined on a 0-100 scale. Models without one, or that can't call the bot's
+    tools, are left out.
+    """
+    r = requests.get("https://openrouter.ai/api/v1/models", timeout=15)
+    r.raise_for_status()
+    scores = {}
+    for m in r.json()["data"]:
+        index = ((m.get("benchmarks") or {}).get("artificial_analysis") or {}).get("intelligence_index")
+        if index is not None and "tools" in (m.get("supported_parameters") or []):
+            name = re.sub(r"\s*\([^)]*\)$", "", m["name"].split(": ", 1)[-1])
+            scores.setdefault(_bare_name(m["id"]), (name, index))
+    return scores
+
+
+def _bare_name(model_id: str) -> str:
+    """'kimi-k3.1-pro' for 'moonshotai/kimi-k3.1-pro:free', so hosts can be matched."""
+    return model_id.lower().split("/")[-1].split(":")[0]
+
+
+def find_benchmark(model_id: str, scores: dict) -> tuple[str, float] | None:
+    name = _bare_name(model_id)
+    # NVIDIA adds the size: nemotron-3.5-super-vl-120b-a12b is OpenRouter's nemotron-3.5-super-vl.
+    return scores.get(name) or scores.get(re.sub(r"-\d+b(-a\d+b)?$", "", name))
+
+
+def top_free_models(scores: dict, limit: int = 8) -> list[tuple[str, str, float]]:
+    """(provider:model id, display name, score) of the best-scoring free models, best first.
+
+    A model offered by several hosts appears once, under the first in FREE_PROVIDERS.
+    """
+    best = {}
+    for provider, ids, _ in free_models():
+        for model_id in ids:
+            found = find_benchmark(model_id, scores)
+            if found:
+                best.setdefault(found[0], (f"{provider}:{model_id}", *found))
+    return sorted(best.values(), key=lambda m: -m[2])[:limit]

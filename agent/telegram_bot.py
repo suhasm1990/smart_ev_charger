@@ -386,6 +386,38 @@ def pick_model_button(data: str) -> str | None:
     return _model_choices[int(index)] if index.isdigit() and int(index) < len(_model_choices) else None
 
 
+def top_models_menu() -> tuple[str, telebot.types.InlineKeyboardMarkup | None]:
+    """The /model message: the model in use and one button per top-scoring free model."""
+    from agent import model_catalog
+    provider, model = llm_client.split_model(config.LLM_MODEL or config.DEFAULT_LLM_MODEL)
+    text = f"🧠 AI model in use: <b>{html.escape(model)}</b>"
+    try:
+        scores = model_catalog.benchmarks()
+        top = model_catalog.top_free_models(scores)
+    except Exception as e:
+        log.warning(f"Could not load model benchmarks: {e}")
+        return f"{text}\nBenchmark scores couldn't be loaded. <code>/model free</code> lists the free models.", None
+    current = model_catalog.find_benchmark(model, scores)
+    if current:
+        text += f" · scores {current[1]:g}/100"
+    if not top:
+        return f"{text}\nNo scored free models right now. <code>/model free</code> lists them all.", None
+    text += ("\nTap to test and switch. Best free models your keys can use, by Artificial Analysis "
+             "Intelligence Index (out of 100, higher is smarter):\n")
+    buttons = []
+    for i, (choice, name, score) in enumerate(top, 1):
+        used = " ✓" if llm_client.split_model(choice) == (provider, model) else ""
+        text += f"\n{i}. {html.escape(name)} <b>{score:g}</b> ({choice.split(':')[0]}){used}"
+        # The model itself is the button data, so old messages keep working after a restart.
+        if len(f"best:{choice}".encode()) <= 64:  # Telegram's limit
+            buttons.append(telebot.types.InlineKeyboardButton(f"{name} · {score:g}{used}",
+                                                              callback_data=f"best:{choice}"))
+    markup = telebot.types.InlineKeyboardMarkup()
+    for i in range(0, len(buttons), 2):
+        markup.row(*buttons[i:i + 2])
+    return text, markup
+
+
 def set_battery_thresholds(start_pct: float, stop_pct: float) -> str:
     """Updates the battery start and stop percentage thresholds.
 
@@ -1112,20 +1144,13 @@ def _bot_polling_loop():
             bot.reply_to(message, text, parse_mode="HTML", reply_markup=markup)
             return
         if len(parts) == 1:
-            cfg = llm_client.resolve_llm_config()
-            bot.reply_to(message, (
-                f"🧠 <b>Active AI Model</b>\n\n"
-                f"• <b>Provider</b>: <code>{cfg['provider']}</code>\n"
-                f"• <b>Model</b>: <code>{html.escape(cfg['model'])}</code>\n"
-                f"• <b>Default</b>: <code>{config.DEFAULT_LLM_MODEL}</code>\n\n"
-                f"<b>Switch or add:</b> <code>/model &lt;model&gt;</code> (tested before it's saved). "
-                f"For a model hosted by another company, put the provider first, e.g. "
-                f"<code>/model nvidia:moonshotai/kimi-k3.1-pro</code>.\n"
-                f"<b>Browse free models:</b> <code>/model free</code> (tap one to switch).\n\n"
-                f"<b>Your models</b> (tap to copy):\n"
-                + "\n".join(f"• <code>/model {html.escape(m)}</code>" for m in saved_models() + ["default"])
-                + "\n\n<i>Or just ask: 'Switch model to nvidia'</i>"
-            ), parse_mode="HTML")
+            bot.send_chat_action(message.chat.id, "typing")
+            text, markup = top_models_menu()
+            saved = "\n".join(f"• <code>/model {html.escape(m)}</code>" for m in saved_models() + ["default"])
+            bot.reply_to(message, f"{text}\n\n<b>Your models</b> (tap to copy):\n{saved}\n\n"
+                                  f"<code>/model free</code> lists every free model; "
+                                  f"<code>/model provider:name</code> tries any other.",
+                         parse_mode="HTML", reply_markup=markup)
             return
         bot.send_chat_action(message.chat.id, "typing")  # the test call can take a few seconds
         bot.reply_to(message, switch_llm_model(parts[1], parts[2] if len(parts) > 2 else None),
@@ -1146,6 +1171,19 @@ def _bot_polling_loop():
         chat_id, message_id = call.message.chat.id, call.message.message_id
         bot.edit_message_text(f"⏳ Testing <code>{html.escape(model)}</code>…", chat_id, message_id, parse_mode="HTML")
         bot.edit_message_text(switch_llm_model(model), chat_id, message_id, parse_mode="HTML")
+
+    @bot.callback_query_handler(func=lambda call: (call.data or "").startswith("best:"))
+    def _pick_top_model(call):
+        # Button taps bypass AuthMiddleware (it only sees messages), so check here.
+        if call.from_user.id != config.TELEGRAM_ALLOWED_USER_ID:
+            bot.answer_callback_query(call.id, "Unauthorized.")
+            return
+        model = call.data.removeprefix("best:")
+        bot.answer_callback_query(call.id, f"Testing {model}…")
+        chat_id = call.message.chat.id
+        bot.send_chat_action(chat_id, "typing")  # the test call can take a few seconds
+        # A new message, so the buttons stay for another pick if this one doesn't answer.
+        bot.send_message(chat_id, switch_llm_model(model), parse_mode="HTML")
 
     @command("car")
     def _car(message):
