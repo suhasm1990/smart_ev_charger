@@ -181,10 +181,21 @@ class TestMilesGoalNightCharging(DecisionCase):
                              WEDNESDAY_NOON.replace(hour=18))
         self.assertEqual(action, "hold")
 
-    def test_goal_stops_when_the_powerwall_drains_to_stop_pct(self):
+    def test_goal_charges_at_any_powerwall_level(self):
+        for pct in (20.0, 5.0):  # below the stop %, below the critical reserve
+            state.reset_for_tests()
+            need = stats(pct, solar_kw=0.0, surplus_kw=-5.2, goal_night_kwh=12.0)
+            self.assertEqual(evaluate(need, WEDNESDAY_23H)[0], "start")
+            self.charging()
+            self.assertEqual(evaluate(need, WEDNESDAY_23H)[0], "hold")
+
+    def test_goal_starts_inside_the_window_below_the_start_pct(self):
+        saturday = WEDNESDAY_NOON + timedelta(days=3)  # off-peak all day
+        self.assertEqual(evaluate(stats(20.0, goal_night_kwh=12.0), saturday)[0], "start")
+
+    def test_without_a_goal_the_powerwall_stop_still_applies(self):
         self.charging()
-        action, _ = evaluate(stats(20.0, solar_kw=0.0, surplus_kw=-5.2, goal_night_kwh=12.0), WEDNESDAY_23H)
-        self.assertEqual(action, "stop")
+        self.assertEqual(evaluate(stats(20.0), WEDNESDAY_NOON)[0], "stop")
 
     def test_no_goal_no_night_charging(self):
         action, _ = evaluate(stats(90.0, solar_kw=0.0, surplus_kw=-0.4), WEDNESDAY_23H)

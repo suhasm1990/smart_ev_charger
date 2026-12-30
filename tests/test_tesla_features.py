@@ -79,14 +79,6 @@ class TestBatteryGoal(FeatureCase):
         self.assertEqual(main._goal_night_kwh(self.DEADLINE), 0.0)
         self.assertIn("deadline passed", self.notes[0])
 
-    def test_a_low_powerwall_pause_is_reported_once(self):
-        self.set_goal()
-        night = NOW.replace(hour=23)
-        for _ in range(2):
-            self.assertGreater(main._goal_night_kwh(night, True, config.BATTERY_STOP_PCT - 5), 0)
-        self.assertEqual(len(self.notes), 1)
-        self.assertIn("Charging goal paused", self.notes[0])
-
     def test_telegram_tool_sets_it_and_warns(self):
         reply = telegram_bot.set_battery_goal(90, "2026-12-29 07:00")
         self.assertIn("from 45% to 90%", reply)

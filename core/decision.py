@@ -57,6 +57,18 @@ def evaluate(stats: dict, now: datetime) -> tuple[str, str]:
             return _stop(reason, f"Night blackout | battery={battery_pct}%")
         return "blackout", f"{reason} — no charging until {cfg.NIGHT_BLACKOUT_END_HOUR}:00"
 
+    # ── 2. Charging goal: what solar won't cover charges in the day's cheapest
+    # hours, whatever the window or the Powerwall level. Tesla's own backup
+    # reserve limits how far the Powerwall drains; the rest comes from the grid.
+    goal_kwh = stats.get("goal_night_kwh", 0.0)
+    if goal_kwh > 0 and is_cheapest_period(now):
+        reason = f"Charging goal: {goal_kwh:.1f} kWh still needed; charging at the cheapest rate"
+        if charging:
+            return "hold", reason
+        log_decision.info(f"START | {reason}")
+        return "start", reason
+
+    # ── 3. Powerwall protection ─────────────────────────────────────────────
     low_reserve = cfg.BATTERY_LOW_RESERVE_PCT
     if battery_pct < low_reserve:
         reason = f"Critical low battery reserve ({battery_pct}% < {low_reserve}%)"
@@ -74,36 +86,24 @@ def evaluate(stats: dict, now: datetime) -> tuple[str, str]:
             )
         return "hold", f"Battery {battery_pct}% < {cfg.BATTERY_STOP_PCT}% (need {cfg.BATTERY_START_PCT}% to restart)"
 
-    # A charging goal that solar won't cover may also charge in the day's cheapest
-    # hours, outside today's charge window.
-    goal_kwh = stats.get("goal_night_kwh", 0.0)
-    goal_charging = goal_kwh > 0 and is_cheapest_period(now)
-
-    # ── 2. Charge window (the morning planner picks it) ─────────────────────
+    # ── 4. Charge window (the morning planner picks it) ─────────────────────
     start_hr, end_hr = cfg.ALLOWED_CHARGE_START_HOUR, cfg.ALLOWED_CHARGE_END_HOUR
     in_window = is_in_charge_window(now.hour, start_hr, end_hr)
     window = f"charge window ({start_hr}:00 - {end_hr}:00)"
-    if not in_window and not goal_charging:
+    if not in_window:
         if charging:
             if not min_charge_time_met(snap):
                 return "hold", "Outside window, but min session not met"
             return _stop(f"Outside {window}", f"Outside window | {start_hr}:00 - {end_hr}:00")
         return "hold", f"Outside {window}"
 
-    # ── 3. Powerwall thresholds ─────────────────────────────────────────────
+    # ── 5. Powerwall thresholds ─────────────────────────────────────────────
     # Inside the window only the Powerwall % decides: start at or above the
     # start %, keep going until it drops below the stop % (checked above).
-    goal_note = f"Charging goal: {goal_kwh:.1f} kWh still needed; charging at the cheapest rate"
     if charging:
-        if not in_window:
-            return "hold", goal_note
         return "hold", f"Charging (battery {battery_pct}% >= {cfg.BATTERY_STOP_PCT}% stop)"
-
-    if battery_pct >= cfg.BATTERY_START_PCT:
-        reason = f"Battery {battery_pct}% >= {cfg.BATTERY_START_PCT}% start, within {window}" if in_window else goal_note
-    elif not in_window:
-        reason = goal_note  # a goal outside the window only needs the Powerwall above the stop %
-    else:
+    if battery_pct < cfg.BATTERY_START_PCT:
         return "hold", f"Idle (battery {battery_pct}% < {cfg.BATTERY_START_PCT}% start)"
+    reason = f"Battery {battery_pct}% >= {cfg.BATTERY_START_PCT}% start, within {window}"
     log_decision.info(f"START | {reason}")
     return "start", reason

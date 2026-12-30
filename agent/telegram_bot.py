@@ -653,8 +653,8 @@ def _goal_error(e: Exception, now: datetime) -> str:
 
 def _goal_outlook(goal: dict, now: datetime) -> str:
     """How the goal will be met, and a warning when the cheap hours before the deadline are too few."""
-    text = (f"Solar is used first; night charging at the cheapest rate only covers what solar is not expected to "
-            f"provide in time, and pauses while the Powerwall is below {config.BATTERY_STOP_PCT:g}%.")
+    text = ("Solar is used first; night charging at the cheapest rate only covers what solar is not expected to "
+            "provide in time, whatever the Powerwall level.")
     needed = charge_goal.night_kwh_needed(now, goal, charge_goal.progress(goal)["remaining_kwh"])
     cheap = charge_goal.cheap_kwh_until(now, goal["deadline"])
     if needed > cheap:
