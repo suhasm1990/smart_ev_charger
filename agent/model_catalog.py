@@ -21,7 +21,8 @@ _NOT_CHAT = ("embed", "rerank", "guard", "safety", "whisper", "tts", "orpheus", 
              "starcoder", "gliner", "pii", "cosmos", "calibration", "robotics", "banana")
 
 # Google's API doesn't say which Gemini models are free, so these words come from
-# its pricing page (Dec 2026). A model without one (Pro, Neon, Carbon...) may be billed.
+# its pricing page (Dec 2026). A model without one (Pro, Neon, Carbon...) may be billed,
+# and so may Omni, the video model, even when it's a Flash.
 _GEMINI_FREE = ("flash", "hydrogen", "helium")
 
 _OPENROUTER_MODELS = "https://openrouter.ai/api/v1/models"
@@ -44,7 +45,8 @@ def _gemini(key: str) -> list[str]:
     names = [m["name"].removeprefix("models/") for m in r.json().get("models", [])
              if "generateContent" in m.get("supportedGenerationMethods", [])]
     # No release dates here: Google's "-latest" aliases first, then a higher version first.
-    names = sorted((n for n in names if n.startswith("gemini") and any(w in n for w in _GEMINI_FREE)), reverse=True)
+    names = sorted((n for n in names if n.startswith("gemini") and "omni" not in n
+                    and any(w in n for w in _GEMINI_FREE)), reverse=True)
     return sorted(names, key=lambda n: not n.endswith("-latest"))
 
 

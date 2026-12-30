@@ -36,6 +36,7 @@ GROQ = {"data": [
 GEMINI = {"models": [
     {"name": "models/gemini-3.8-flash", "supportedGenerationMethods": ["generateContent"]},
     {"name": "models/gemini-4-hydrogen", "supportedGenerationMethods": ["generateContent"]},
+    {"name": "models/gemini-omni-1.2-flash", "supportedGenerationMethods": ["generateContent"]},
     {"name": "models/gemini-4-neon", "supportedGenerationMethods": ["generateContent"]},
     {"name": "models/gemini-embedding-2", "supportedGenerationMethods": ["embedContent"]},
     {"name": "models/gemini-4-flash-tts", "supportedGenerationMethods": ["generateContent"]},
