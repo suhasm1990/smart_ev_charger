@@ -899,7 +899,10 @@ def _model_y_text(tesla: dict) -> str:
 
 def car_text() -> str:
     """The /car message: which car is on the charger, and the Model Y's battery or how to allow reading it."""
-    text = f"🚗 On the charger: <b>{cars.current_car()}</b>. Tap to change."
+    if state.last_plug == "unplugged":  # as of the last 15-minute check
+        text = f"🚗 Nothing is plugged in. Last on the charger: <b>{cars.current_car()}</b>. Tap to change."
+    else:
+        text = f"🚗 On the charger: <b>{cars.current_car()}</b>. Tap to change."
     # Right after the owner allows access, /car must see it at once.
     tesla = tesla_fleet.get_car(0 if tesla_fleet.car_access_denied else tesla_fleet.CAR_MAX_AGE_S)
     if tesla:
@@ -908,8 +911,13 @@ def car_text() -> str:
             text += f"\n🛞 {' · '.join(map(str, tesla['tires_psi']))} psi (front left, front right, rear left, rear right)"
         if tesla["low_tires"]:
             text += f"\n⚠️ Low: {', '.join(tesla['low_tires'])}"
-        if tesla["odometer"]:
-            text += f"\n🛣 {tesla['odometer']:,.0f} mi on the odometer"
+        odometer.record(tesla)
+        logged = odometer.readings()
+        if logged:
+            at = max(logged)
+            text += f"\n🛣 {logged[at][0]:,.0f} mi on the odometer ({datetime.fromtimestamp(at, config.TZ):%a %b %-d})"
+        else:
+            text += "\n🛣 Odometer: read the next time the car is awake, e.g. when you plug in"
         if tesla["update"]:
             text += f"\n⬆️ Software update {html.escape(tesla['update'])} is waiting"
     elif tesla_fleet.car_access_denied:

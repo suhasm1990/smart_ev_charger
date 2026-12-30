@@ -30,7 +30,8 @@ rest. Off-grid, storm mode and a night blackout still stop it.
 **Evening Model Y check.** At 20:00 one reading is used to remind you to plug in if the battery is under 40% and unplugged,
 and to report a low-tire warning or a waiting software update (once each). Change it with *"remind me below 50% at 9 PM"*.
 
-**Real cost per mile.** The odometer is logged each evening and at each plug-in. The weekly report, or *"what does the
+**Real cost per mile.** The odometer is logged at each plug-in, and in the evening or on `/car` if the car is
+awake (Tesla leaves it out for a sleeping car). The weekly report, or *"what does the
 Tesla really cost per mile?"*, compares it with the energy charged at home, corrected for the battery level. Stretches with
 charging away from home are detected and left out. Solar and Powerwall energy count as free, as elsewhere in the app.
 

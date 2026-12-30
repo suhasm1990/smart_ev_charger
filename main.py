@@ -245,7 +245,7 @@ def _ask_which_car(cp_status: dict, now: datetime):
 
 
 def _evening_car_check(now: datetime):
-    """Once an evening: logs the Model Y's odometer, reminds to plug it in, and reports tires and updates."""
+    """Once an evening: logs the Model Y's odometer if the car is awake, reminds to plug it in, and reports tires and updates."""
     today = now.strftime("%Y-%m-%d")
     if now.hour != config.PLUG_REMINDER_HOUR or state.last_evening_check_date == today:
         return
@@ -257,8 +257,8 @@ def _evening_car_check(now: datetime):
     if car["battery_pct"] < config.PLUG_REMINDER_PCT and not car["plugged_in"]:
         notify(f"🔌 <b>Plug in the Model Y tonight?</b>\nBattery {car['battery_pct']}% (~{car['range_miles']} mi) "
                f"and not plugged in, as of {datetime.fromisoformat(car['as_of']):%a %-I:%M %p}.")
-    if car["odometer"] is None:
-        return  # stored data without the tire and software part
+    if car["tires_psi"] is None:
+        return  # a reading without the tire part says nothing about the car's health
     health = _car_health(car)
     if health and health != state.last_car_health:  # each problem once, not every evening
         notify(f"🚗 <b>Model Y needs attention</b>\n{health}")
