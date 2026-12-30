@@ -1,4 +1,4 @@
-"""Live list of the free chat models each provider offers, for /model free.
+"""Live free chat models from each provider: ranked by benchmark for /model, in full for /model free.
 
 Only providers whose API key is set are asked. Each list comes straight from the
 provider, so new free models appear without a code change; picking one still goes
@@ -8,6 +8,7 @@ import requests
 
 from agent.llm_client import PROVIDER_DEFAULTS
 from core import config
+from reporting.logger import log
 
 # Providers listed, in this order. OpenAI and Anthropic have no free tier.
 FREE_PROVIDERS = ("gemini", "nvidia", "groq", "openrouter")
@@ -19,9 +20,15 @@ _NOT_CHAT = ("embed", "rerank", "guard", "safety", "whisper", "tts", "orpheus", 
              "image", "audio", "live", "parse", "clip", "ocr", "detector", "retriever",
              "starcoder", "gliner", "pii", "cosmos", "calibration", "robotics", "banana")
 
+# Google's API doesn't say which Gemini models are free, so these words come from
+# its pricing page (Dec 2026). A model without one (Pro, Neon, Carbon...) may be billed.
+_GEMINI_FREE = ("flash", "hydrogen", "helium")
 
-def _get(url: str, key: str) -> dict:
-    r = requests.get(url, headers={"Authorization": f"Bearer {key}"}, timeout=15)
+_OPENROUTER_MODELS = "https://openrouter.ai/api/v1/models"
+
+
+def _get(url: str, key: str = "") -> dict:
+    r = requests.get(url, headers={"Authorization": f"Bearer {key}"} if key else {}, timeout=15)
     r.raise_for_status()
     return r.json()
 
@@ -37,7 +44,7 @@ def _gemini(key: str) -> list[str]:
     names = [m["name"].removeprefix("models/") for m in r.json().get("models", [])
              if "generateContent" in m.get("supportedGenerationMethods", [])]
     # No release dates here: Google's "-latest" aliases first, then a higher version first.
-    names = sorted((n for n in names if n.startswith("gemini")), reverse=True)
+    names = sorted((n for n in names if n.startswith("gemini") and any(w in n for w in _GEMINI_FREE)), reverse=True)
     return sorted(names, key=lambda n: not n.endswith("-latest"))
 
 
@@ -55,7 +62,7 @@ def _groq(key: str) -> list[str]:
 
 def _openrouter(key: str) -> list[str]:
     # Free models carry a ":free" suffix and $0 prompt and completion prices.
-    models = _get("https://openrouter.ai/api/v1/models", key)["data"]
+    models = _get(_OPENROUTER_MODELS, key)["data"]
     return _newest_first([m for m in models if m["id"].endswith(":free")
                           or all(str(m.get("pricing", {}).get(k)) == "0" for k in ("prompt", "completion"))])
 
@@ -82,3 +89,38 @@ def free_models(word: str = "") -> list[tuple[str, list[str], Exception | None]]
         except Exception as e:
             result.append((provider, [], e))
     return result
+
+
+def _base_name(model_id: str) -> str:
+    """'kimi-k3.1-pro' for 'moonshotai/kimi-k3.1-pro:free': the part hosts agree on."""
+    return model_id.split("/")[-1].split(":")[0].lower()
+
+
+def benchmark_scores() -> dict[str, float]:
+    """Model base name -> Artificial Analysis Intelligence Index (0-100, higher is better).
+
+    OpenRouter publishes the scores in its public model list, which needs no key.
+    """
+    scores = {}
+    for m in _get(_OPENROUTER_MODELS)["data"]:
+        score = ((m.get("benchmarks") or {}).get("artificial_analysis") or {}).get("intelligence_index")
+        if score is not None:
+            scores[_base_name(m["id"])] = score
+    return scores
+
+
+def top_free_models(count: int = 6) -> list[tuple[str, float]]:
+    """The highest-scoring free models as ('provider:model id', score), best first.
+
+    A model several providers host is listed once, under the first of them.
+    """
+    scores = benchmark_scores()
+    best = {}
+    for provider, ids, error in free_models():
+        if error is not None:
+            log.warning(f"Free models from {provider} unavailable: {error}")
+        for model_id in ids:
+            name = _base_name(model_id)
+            if name in scores:
+                best.setdefault(name, (f"{provider}:{model_id}", scores[name]))
+    return sorted(best.values(), key=lambda m: -m[1])[:count]

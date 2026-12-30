@@ -134,7 +134,9 @@ ChargePoint meter in the charger log.
 
 **Changing the AI model.** The default is `DEFAULT_LLM_MODEL` in `core/config.py` (currently `gemini-4-hydrogen`).
 The provider is worked out from the model name, so a model name is all you ever set. To switch at runtime, send
-`/model <model name>` in Telegram (e.g. `/model nvidia/nemotron-3.5-super-vl-120b-a12b`); `/model default` goes
+`/model` in Telegram: it shows the six best free models your keys can use as buttons, ranked by the Artificial
+Analysis Intelligence Index (0-100, read live from OpenRouter's public model list). Tap one to test it and switch.
+You can also send `/model <model name>` (e.g. `/model nvidia/nemotron-3.5-super-vl-120b-a12b`); `/model default` goes
 back to the code default. A new model gets one small test call first and is saved only if it answers; working
 models are listed under `/model` for one-tap reuse. For a model hosted by another company, put the provider first:
 `/model nvidia:moonshotai/kimi-k3.1-pro` (NVIDIA NIM, free with `NVIDIA_API_KEY`), `/model groq:openai/gpt-oss-120b`

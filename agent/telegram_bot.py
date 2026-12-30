@@ -1,4 +1,5 @@
 """Telegram control surface: LLM tool-calling assistant plus slash commands."""
+import hashlib
 import html
 import json
 import logging
@@ -347,17 +348,46 @@ def switch_llm_model(provider: str = "", model_name: str = None) -> str:
     return f"✅ Tested and switched the AI model to <b>{resolved.upper()}</b> (<code>{html.escape(bare)}</code>)."
 
 
-# Model strings behind the buttons of the latest /model free list; a button
-# carries only its index because Telegram caps button data at 64 bytes.
-_model_choices: list[str] = []
+# Model behind each button id. Telegram caps button data at 64 bytes, too short for
+# some model names, so a button carries a hash of the name.
+_model_choices: dict[str, str] = {}
 _MODELS_PER_PROVIDER = 10
+
+
+def _model_button(model: str, label: str) -> telebot.types.InlineKeyboardButton:
+    """A button that switches to `model`, ticked when it is the one in use."""
+    data = f"model:{hashlib.sha256(model.encode()).hexdigest()[:16]}"
+    _model_choices[data] = model
+    in_use = llm_client.split_model(model) == llm_client.split_model(config.LLM_MODEL or config.DEFAULT_LLM_MODEL)
+    return telebot.types.InlineKeyboardButton(label + (" ✓" if in_use else ""), callback_data=data)
+
+
+def top_models_menu() -> tuple[str, telebot.types.InlineKeyboardMarkup | None]:
+    """The /model message: the model in use and the best free ones, one button each."""
+    from agent import model_catalog
+    cfg = llm_client.resolve_llm_config()
+    text = f"🧠 In use: <b>{html.escape(cfg['model'])}</b> ({cfg['provider']})\n"
+    more = ("\n\n<b>Your models</b> (tap to copy):\n"
+            + "\n".join(f"• <code>/model {html.escape(m)}</code>" for m in saved_models() + ["default"])
+            + "\n\n<code>/model free</code> lists every free model.")
+    try:
+        top = model_catalog.top_free_models()
+    except Exception as e:
+        log.warning(f"Benchmark scores unavailable: {e}")
+        return f"{text}⚠️ Couldn't load the benchmark scores.{more}", None
+    if not top:
+        return f"{text}No free model with a benchmark score found.{more}", None
+    markup = telebot.types.InlineKeyboardMarkup()
+    for model, score in top:
+        name = llm_client.split_model(model)[1].split("/")[-1].removesuffix(":free")
+        markup.row(_model_button(model, f"{name} · {score:.0f}/100"))
+    return (f"{text}🏆 Best free models for your keys, by benchmark. Tap to test and switch.\n"
+            f"<i>Scores: Artificial Analysis Intelligence Index, higher is better.</i>{more}"), markup
 
 
 def free_models_menu(word: str = "") -> tuple[str, telebot.types.InlineKeyboardMarkup]:
     """The /model free message: free chat models by host, one button each."""
     from agent import model_catalog
-    current = llm_client.split_model(config.LLM_MODEL or config.DEFAULT_LLM_MODEL)
-    _model_choices.clear()
     lines = ["🆓 <b>Free AI models</b>: tap one to test it and switch. ✓ is the one in use."]
     markup = telebot.types.InlineKeyboardMarkup()
     for host, ids, error in model_catalog.free_models(word):
@@ -370,20 +400,24 @@ def free_models_menu(word: str = "") -> tuple[str, telebot.types.InlineKeyboardM
         if not ids:
             continue
         markup.row(telebot.types.InlineKeyboardButton(f"— {host.upper()} —", callback_data="model:header"))
-        buttons = []
-        for model_id in ids[:_MODELS_PER_PROVIDER]:
-            _model_choices.append(f"{host}:{model_id}")
-            label = model_id.split("/")[-1] + (" ✓" if (host, model_id) == current else "")
-            buttons.append(telebot.types.InlineKeyboardButton(label, callback_data=f"model:{len(_model_choices) - 1}"))
+        buttons = [_model_button(f"{host}:{i}", i.split("/")[-1]) for i in ids[:_MODELS_PER_PROVIDER]]
         for i in range(0, len(buttons), 2):
             markup.row(*buttons[i:i + 2])
     return "\n".join(lines), markup
 
 
 def pick_model_button(data: str) -> str | None:
-    """The model behind a /model free button, or None for a header or an out-of-date list."""
-    index = data.removeprefix("model:")
-    return _model_choices[int(index)] if index.isdigit() and int(index) < len(_model_choices) else None
+    """The model behind a button, or None for a header or a list from before a restart."""
+    return _model_choices.get(data)
+
+
+def retick_model_buttons(markup: telebot.types.InlineKeyboardMarkup) -> telebot.types.InlineKeyboardMarkup:
+    """The same buttons with the ✓ on the model in use now."""
+    result = telebot.types.InlineKeyboardMarkup()
+    for row in markup.keyboard:
+        result.row(*(_model_button(_model_choices[b.callback_data], b.text.removesuffix(" ✓"))
+                     if b.callback_data in _model_choices else b for b in row))
+    return result
 
 
 def set_battery_thresholds(start_pct: float, stop_pct: float) -> str:
@@ -1112,20 +1146,9 @@ def _bot_polling_loop():
             bot.reply_to(message, text, parse_mode="HTML", reply_markup=markup)
             return
         if len(parts) == 1:
-            cfg = llm_client.resolve_llm_config()
-            bot.reply_to(message, (
-                f"🧠 <b>Active AI Model</b>\n\n"
-                f"• <b>Provider</b>: <code>{cfg['provider']}</code>\n"
-                f"• <b>Model</b>: <code>{html.escape(cfg['model'])}</code>\n"
-                f"• <b>Default</b>: <code>{config.DEFAULT_LLM_MODEL}</code>\n\n"
-                f"<b>Switch or add:</b> <code>/model &lt;model&gt;</code> (tested before it's saved). "
-                f"For a model hosted by another company, put the provider first, e.g. "
-                f"<code>/model nvidia:moonshotai/kimi-k3.1-pro</code>.\n"
-                f"<b>Browse free models:</b> <code>/model free</code> (tap one to switch).\n\n"
-                f"<b>Your models</b> (tap to copy):\n"
-                + "\n".join(f"• <code>/model {html.escape(m)}</code>" for m in saved_models() + ["default"])
-                + "\n\n<i>Or just ask: 'Switch model to nvidia'</i>"
-            ), parse_mode="HTML")
+            bot.send_chat_action(message.chat.id, "typing")
+            text, markup = top_models_menu()
+            bot.reply_to(message, text, parse_mode="HTML", reply_markup=markup)
             return
         bot.send_chat_action(message.chat.id, "typing")  # the test call can take a few seconds
         bot.reply_to(message, switch_llm_model(parts[1], parts[2] if len(parts) > 2 else None),
@@ -1140,12 +1163,14 @@ def _bot_polling_loop():
         model = pick_model_button(call.data)
         if model is None:
             bot.answer_callback_query(call.id, "" if call.data == "model:header" else
-                                      "This list is out of date. Send /model free again.")
+                                      "This list is out of date. Send /model again.")
             return
         bot.answer_callback_query(call.id, f"Testing {model}…")
         chat_id, message_id = call.message.chat.id, call.message.message_id
         bot.edit_message_text(f"⏳ Testing <code>{html.escape(model)}</code>…", chat_id, message_id, parse_mode="HTML")
-        bot.edit_message_text(switch_llm_model(model), chat_id, message_id, parse_mode="HTML")
+        # The buttons stay, so another model is one tap away if this one doesn't answer.
+        bot.edit_message_text(switch_llm_model(model), chat_id, message_id, parse_mode="HTML",
+                              reply_markup=retick_model_buttons(call.message.reply_markup))
 
     @command("car")
     def _car(message):
