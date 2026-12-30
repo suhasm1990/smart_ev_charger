@@ -44,6 +44,7 @@ class CarTestCase(unittest.TestCase):
         self.addCleanup(state.reset_for_tests)
         for target, name, fake in (
             (sheets_db, "get_settings", lambda force_refresh=False: dict(self.store)),
+            (sheets_db, "update_settings", lambda s, blocking=False: self.store.update(s) or True),
             (sheets_db, "save_car_log", lambda raw: self.store.update(CAR_LOG=raw) or True),
             (sheets_db, "save_charge_goal", lambda raw: self.store.update(CHARGE_GOAL=raw) or True),
             (csv_logger, "get_all_log_rows", lambda days=7, force_refresh=False: ROWS),
@@ -135,6 +136,18 @@ class TestPlugInQuestion(CarTestCase):
         with mock.patch.object(telegram_bot.tesla_fleet, "get_car", return_value=None), \
              mock.patch.object(telegram_bot.tesla_fleet, "car_access_denied", True):
             self.assertIn("let this app read your Tesla</a>", telegram_bot.car_text())
+
+    def test_car_message_shows_the_last_logged_odometer_of_a_sleeping_car(self):
+        with mock.patch.object(telegram_bot.tesla_fleet, "get_car", return_value=tesla(odometer=None)):
+            self.assertIn("next time the car is awake", telegram_bot.car_text())
+            self.store["ODOMETER_LOG"] = f'{{"{_ts(8)}": [1200.0, 50]}}'
+            self.assertIn("1,200 mi on the odometer (Mon Dec 28)", telegram_bot.car_text())
+
+    def test_car_message_says_when_nothing_is_plugged_in(self):
+        with mock.patch.object(telegram_bot.tesla_fleet, "get_car", return_value=None):
+            self.assertIn("On the charger", telegram_bot.car_text())
+            state.last_plug = "unplugged"
+            self.assertIn("Nothing is plugged in", telegram_bot.car_text())
 
     def test_no_question_after_a_restart_with_the_car_plugged_in(self):
         self.assertEqual(self.ask(charger(), charger(charging=True)), [])

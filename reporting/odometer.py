@@ -1,11 +1,12 @@
 """The Model Y's real miles per kWh and cost per mile, from its odometer instead of the EPA figure.
 
-Every plug-in and every evening, the odometer and battery level are saved in the
-Google Sheets Settings tab (key ODOMETER_LOG). Between two readings, the energy
+The odometer and battery level are saved in the Google Sheets Settings tab (key
+ODOMETER_LOG) at each plug-in, evening check and /car. Tesla only gives the odometer
+while the car is awake (its stored data leaves it out), so plug-ins matter most. Between two readings, the energy
 used is what the charger delivered at home, corrected for the change in battery level.
 """
 import json
-from datetime import datetime, timedelta
+from datetime import datetime
 from itertools import pairwise
 
 from core import cars, config
@@ -49,11 +50,12 @@ def real_cost(period: str = "this_month") -> dict | None:
     that energy and its price are unknown.
     """
     start, end, label = _resolve_date_range(period)
-    # The evening before the period is where its driving starts.
-    points = [(ts, *r) for ts, r in readings().items()
-              if start - timedelta(days=1) <= datetime.fromtimestamp(ts, config.TZ).date() <= end]
+    days = {ts: datetime.fromtimestamp(ts, config.TZ).date() for ts in readings()}
+    # Driving in the period starts from the last reading before it.
+    first = max((day for day in days.values() if day < start), default=start)
+    points = [(ts, *r) for ts, r in readings().items() if first <= days[ts] <= end]
     charges = [(iv.reading.when.timestamp(), iv.kwh, iv.grid_cost)
-               for iv in _ev_intervals_between(start - timedelta(days=1), end)
+               for iv in _ev_intervals_between(first, end)
                if iv.car == CAR and iv.kwh and iv.reading.when]
 
     miles = used_kwh = away_miles = 0.0
@@ -72,6 +74,7 @@ def real_cost(period: str = "this_month") -> dict | None:
     cost_per_kwh = sum(cost for _, _, cost in charges) / charged if charged else None
     return {
         "period": label,
+        "measured_from": first.isoformat(),
         "miles": round(miles, 1),
         "kwh_used": round(used_kwh, 1),
         "miles_per_kwh": round(miles / used_kwh, 2),

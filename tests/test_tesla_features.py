@@ -122,6 +122,10 @@ class TestEveningCheck(FeatureCase):
         self.check()
         self.assertEqual(list(odometer.readings().values()), [(1234.4, 45.0)])
 
+    def test_a_sleeping_car_without_an_odometer_still_reports_low_tires(self):
+        self.assertIn("rear left", self.check(odometer=None, low_tires=["rear left"])[0])
+        self.assertEqual(odometer.readings(), {})
+
     def test_reminder_is_adjustable(self):
         with mock.patch.object(config, "update") as update:
             self.assertIn("Success", telegram_bot.set_plug_reminder(50, 21))
@@ -157,6 +161,11 @@ class TestRealCost(FeatureCase):
         self.log((27, 20, 1000, 60))
         self.assertIsNone(odometer.real_cost("2026-12-28"))
         self.assertIn("Not enough", telegram_bot.get_real_cost_per_mile("2026-12-28"))
+
+    def test_driving_is_measured_from_the_last_reading_before_the_period(self):
+        self.log((24, 20, 1000, 60), (28, 20, 1090, 60))
+        real = odometer.real_cost("2026-12-28")
+        self.assertEqual((real["miles"], real["measured_from"]), (90, "2026-12-24"))
 
     def test_shown_in_the_weekly_report(self):
         self.log((27, 20, 1000, 60), (28, 20, 1090, 60))
