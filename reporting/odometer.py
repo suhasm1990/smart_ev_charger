@@ -61,7 +61,7 @@ def real_cost(period: str = "this_month") -> dict | None:
     miles = used_kwh = away_miles = 0.0
     for (t0, odo0, pct0), (t1, odo1, pct1) in pairwise(points):
         home_kwh = sum(kwh for ts, kwh, _ in charges if t0 < ts <= t1)
-        used = home_kwh + cars.model_y_kwh(pct0 - pct1)
+        used = home_kwh + cars.battery_kwh("Model Y", pct0 - pct1)
         driven = odo1 - odo0
         if driven / cars.miles(CAR, 1) - used > _AWAY_KWH:
             away_miles += driven

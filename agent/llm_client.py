@@ -382,6 +382,15 @@ def _execute_tool(tool_map: dict, name: str, raw_args) -> str:
         return f"Error executing {name}: {e}"
 
 
+def tool_calls_made(messages: list, user_text: str) -> list[tuple[str, str, str]]:
+    """(tool, arguments, result) for each call made while answering `user_text`, oldest first."""
+    asked = max((i for i, m in enumerate(messages) if m.get("content") == user_text), default=len(messages))
+    turn = messages[asked:]
+    results = {m["tool_call_id"]: m["content"] for m in turn if m.get("role") == "tool"}
+    return [(call["function"]["name"], call["function"]["arguments"], results.get(call["id"], "no result"))
+            for m in turn for call in m.get("tool_calls", ())]
+
+
 # ── Public entry points ─────────────────────────────────────────────────────
 
 def _generate_json_with(cfg: dict, messages: list) -> dict:

@@ -90,7 +90,7 @@ def _battery_progress(goal: dict) -> dict:
     if car:
         battery, as_of = car["battery_pct"], datetime.fromisoformat(car["as_of"])
         met = battery >= goal["target_pct"] or (car["at_limit"] and car["limit_pct"] >= goal["target_pct"])
-    needed_kwh = cars.model_y_kwh(goal["target_pct"] - battery) - get_ev_kwh_since(as_of, goal["car"])
+    needed_kwh = cars.battery_kwh("Model Y", goal["target_pct"] - battery) - get_ev_kwh_since(as_of, goal["car"])
     return {
         "met": met,
         "battery_pct": battery,

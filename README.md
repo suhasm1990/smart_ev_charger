@@ -78,6 +78,8 @@ For the NAS, `./deploy_nas.sh` builds the image on your Mac, streams it to the N
 | `/bill` | Monthly bill infographic |
 | *"Add 100 miles to the Tesla by tomorrow"* | Set a miles goal for one car (the one on the charger if you don't say) |
 | *"Tesla to 80% by 7 AM"* | Set a battery goal for the Model Y |
+| *"When will it reach 80%?"* | Estimated clock time, from the car's battery and the charging power (tell it the Prologue's %) |
+| *Any other question* | The AI picks the tools it needs, web search included; tap "Tool calls" under the answer to see them |
 | *"Charge at 32A until 16:00"* | Manual boost with an auto-stop (an hour already past means tomorrow) |
 | *"How many miles did I add today?"* | Miles, kWh and cost |
 | *"Alert me when the battery hits 80%"* | One-off custom alert |
