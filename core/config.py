@@ -127,6 +127,7 @@ CHARGER_VOLTAGE          = _env_float("CHARGER_VOLTAGE", "240.0")
 PROLOGUE_MILES_PER_KWH   = _env_float("PROLOGUE_MILES_PER_KWH", "2.8")
 MODEL_Y_MILES_PER_KWH    = _env_float("MODEL_Y_MILES_PER_KWH", "3.65")
 MODEL_Y_RANGE_MILES      = _env_float("MODEL_Y_RANGE_MILES", "326")  # at 100%; the car showed 261 mi at 80%
+PROLOGUE_RANGE_MILES     = _env_float("PROLOGUE_RANGE_MILES", "290")  # at 100%; EPA rates the trims 273-308
 POWERWALL_USABLE_KWH     = _env_float("POWERWALL_USABLE_KWH", "13.5")
 # Gas car the weekly report compares charging cost against.
 GAS_CAR_MPG              = _env_float("GAS_CAR_MPG", "30")

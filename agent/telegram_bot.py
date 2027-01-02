@@ -1,4 +1,5 @@
 """Telegram control surface: LLM tool-calling assistant plus slash commands."""
+import functools
 import hashlib
 import html
 import json
@@ -28,12 +29,12 @@ from core.tou import (
 from reporting import odometer
 from reporting.csv_logger import get_daily_charging_cost as calc_cost
 from reporting.csv_logger import get_energy_saving_advice as calc_advice
+from reporting.csv_logger import get_ev_kwh_since, get_monthly_billing_data, get_recent_sessions, get_session_minutes
 from reporting.csv_logger import get_home_energy_summary as calc_home_summary
-from reporting.csv_logger import get_monthly_billing_data, get_recent_sessions, get_session_minutes
 from reporting.logger import log, tail_lines
 from reporting.notifications import notify, strip_html
 from reporting.report_generator import generate_monthly_report_image
-from services import tesla_fleet
+from services import tesla_fleet, web_search
 from services.chargepoint import get_charger_status as get_cp_status
 from services.chargepoint import set_charger_amperage_limit, start_charger
 from services.charger_ops import stop_and_restore_defaults
@@ -137,6 +138,65 @@ def get_system_status() -> str:
         "manual_guard_stop_battery_pct": state.manual_guard_stop_battery_pct,
         "manual_guard_stop_time": state.manual_guard_stop_time.isoformat() if state.manual_guard_stop_time else None,
     })
+
+
+def estimate_charge_time(target_pct: float, car: str = "", battery_pct: float = None, amperage: int = None) -> str:
+    """Estimates the clock time a car reaches a battery percentage, e.g. "when will it reach 80%?". Only answers; it starts nothing. For several targets, call it once per target.
+
+    Args:
+        target_pct: Battery percentage to reach, up to 100.
+        car: 'Model Y' (the Tesla) or 'Prologue' (the Honda). Leave empty if not said: the car on the charger.
+        battery_pct: The car's battery now, only if the user said it. Needed for the Prologue, whose battery can't be read.
+        amperage: Charging current to assume, only if the user asked about one.
+    """
+    name = _car_named(car) if car else cars.current_car()
+    target = float(target_pct)
+    if not 0 < target <= 100:
+        return "Error: target_pct must be above 0 and at most 100."
+    now = datetime.now(config.TZ)
+    limit, as_of = None, now
+    if battery_pct is None:
+        reading = tesla_fleet.get_car(max_age_s=300) if name == "Model Y" else None
+        if not reading:
+            return f"The {name}'s battery can't be read. Ask the user for its current battery percentage."
+        battery_pct, limit = reading["battery_pct"], reading["limit_pct"]
+        as_of = datetime.fromisoformat(reading["as_of"])
+    needed = cars.battery_kwh(name, target - float(battery_pct)) - get_ev_kwh_since(as_of, name)
+    if needed <= 0:
+        return json.dumps({"car": name, "battery_pct": battery_pct, "note": f"Already at {target:g}% or about to be."})
+
+    cp = get_cp_status()
+    charging = cp["charging_status"] == "CHARGING" and name == cars.current_car()
+    if amperage is None and charging and cp["power_kw"] > 0:
+        kw = cp["power_kw"]  # measured
+    else:
+        kw = state.charger_power_kw(_clamp_amperage(amperage, cp["amperage_limit"] if charging else None))
+    done = now + timedelta(hours=needed / kw)
+    result = {
+        "car": name, "battery_pct": battery_pct, "battery_as_of": f"{as_of:%a %H:%M}", "target_pct": target,
+        "charging_now": charging, "charging_kw": kw, "kwh_needed": round(needed, 1),
+        "hours_needed": round(needed / kw, 1),
+        "reached_at" if charging else "reached_at_if_charging_starts_now": f"{done:%A %b %d %H:%M}",
+    }
+    if limit is not None and limit < target:
+        result["warning"] = f"The car's own charge limit is {limit}%, so it stops there until raised in the Tesla app."
+    if config.MANUAL_MODE_OVERRIDE != "manual":
+        result["automation"] = (
+            f"Auto mode may pause charging and make it later: it charges {config.ALLOWED_CHARGE_START_HOUR}:00-"
+            f"{config.ALLOWED_CHARGE_END_HOUR}:00 and stops below {config.BATTERY_STOP_PCT:g}% Powerwall.")
+    elif state.manual_guard_stop_time and state.manual_guard_stop_time < done:
+        result["warning"] = f"Charging is set to stop earlier, at {state.manual_guard_stop_time:%a %H:%M}."
+    return json.dumps(result)
+
+
+def search_web(query: str) -> str:
+    """Searches the web and returns the top results with links. Use for facts the other tools don't have: weather, gas prices, car specs, utility news.
+
+    Args:
+        query: What to search for. Never include personal details such as names, addresses or account data.
+    """
+    _turn.used_web = True
+    return json.dumps(web_search.search(query))
 
 
 def get_recent_charging_sessions(limit: int = 5, date_or_period: str = None) -> str:
@@ -665,7 +725,7 @@ def set_battery_goal(target_pct: float, deadline: str) -> str:
         return _goal_error(e, now)
     _trigger_cycle()
     reply = (f"Success: Goal set to bring the Model Y from {car['battery_pct']}% to {goal['target_pct']:.0f}% "
-             f"(~{cars.model_y_kwh(goal['target_pct'] - car['battery_pct']):.0f} kWh) by "
+             f"(~{cars.battery_kwh('Model Y', goal['target_pct'] - car['battery_pct']):.0f} kWh) by "
              f"{goal['deadline']:%A %b %d %H:%M}. {_goal_outlook(goal, now)}")
     if car["limit_pct"] < goal["target_pct"]:
         reply += (f" WARNING: the car's own charge limit is {car['limit_pct']}%, so it will stop there. "
@@ -1000,20 +1060,40 @@ def clean_telegram_html(text: str) -> str:
 
 # ── LLM message handling ────────────────────────────────────────────────────
 
-TOOLS = [
-    get_system_status, get_recent_charging_sessions, get_daily_charging_cost,
+# Whether this thread's current turn has read web pages.
+_turn = threading.local()
+
+
+def _not_after_web(fn):
+    """Web pages can carry text that tries to instruct the model, so no action runs in a turn that read them."""
+    @functools.wraps(fn)
+    def guarded(**kwargs):
+        if _turn.used_web:
+            return "Not done: actions are off after a web search. Ask the user to confirm this action in a new message."
+        return fn(**kwargs)
+    return guarded
+
+
+READ_TOOLS = [
+    get_system_status, estimate_charge_time, search_web, get_recent_charging_sessions, get_daily_charging_cost,
     get_home_energy_summary, get_energy_saving_advice, generate_monthly_report, get_weekly_report,
     get_tou_schedule, get_tesla_powerwall_status, read_application_logs, read_source_code,
+    get_real_cost_per_mile, get_miles_goal,
+]
+ACTION_TOOLS = [
     set_battery_thresholds, set_blackout_hours, set_override_mode,
     start_charging, stop_charging, set_charger_amperage, manage_custom_alert,
     switch_llm_model, trigger_daily_agent, add_agent_instruction,
-    set_miles_goal, set_battery_goal, set_plug_reminder, get_real_cost_per_mile, get_miles_goal, clear_miles_goal, set_plugged_in_car,
+    set_miles_goal, set_battery_goal, set_plug_reminder, clear_miles_goal, set_plugged_in_car,
     run_antigravity_dev_task, restart_and_update_application,
 ]
+TOOLS = READ_TOOLS + [_not_after_web(fn) for fn in ACTION_TOOLS]
 
 SYSTEM_INSTRUCTION = (
     "You are an AI assistant for a Smart EV Charger. You help the user monitor and control their solar EV charging system.\n\n"
+    "Answer any question, not only the ones listed here: pick the tools that have the facts, call several if needed, and work out the answer from their results. Use 'search_web' when they don't have it, and name the source with its link. Say so when something can't be found.\n\n"
     "CAPABILITIES & TOOLS:\n"
+    "- Charging time: for 'when will it reach 80%?' or 'how long to 85%?', call 'estimate_charge_time' (never 'set_battery_goal', which changes the charging). Say it is an estimate, and pass on its warning or automation note.\n"
     "- Real-time status: Call 'get_system_status' or 'get_tesla_powerwall_status' for Powerwall battery %, solar, home load, grid, and charger state.\n"
     "- History & metrics: Call 'get_daily_charging_cost' (returns 'total_sessions_count' for session count, and 'total_kwh_added') or 'get_recent_charging_sessions' (pass date_or_period='today' or 'yesterday' to filter by date), 'get_home_energy_summary', or 'get_weekly_report' (weekly car + home report; show its text as is).\n"
     "- Advice & TOU rates: Call 'get_energy_saving_advice' or 'get_tou_schedule'.\n"
@@ -1038,7 +1118,7 @@ _history_lock = threading.Lock()
 
 
 def handle_message_with_llm(text: str) -> str:
-    """Runs one assistant turn against the shared conversation history."""
+    """Runs one assistant turn against the shared conversation history; returns Telegram HTML."""
     global _history
     cfg = llm_client.resolve_llm_config()
     if not cfg.get("api_key"):
@@ -1052,17 +1132,40 @@ def handle_message_with_llm(text: str) -> str:
     with _history_lock:
         history = list(_history)
 
+    _turn.used_web = False
     # The bot has no clock of its own; relative dates like "tomorrow" need one.
     stamped = f"[Current local time: {datetime.now(config.TZ):%A %Y-%m-%d %H:%M %Z}]\n{text}"
     reply, updated = llm_client.chat_with_tools(
         history=history, user_text=stamped, tools=TOOLS, system_instruction=SYSTEM_INSTRUCTION,
     )
 
+    calls = llm_client.tool_calls_made(updated, stamped)
+    # Web text is dropped from the history, so it can't steer a later turn where actions are allowed.
+    kept = [{**m, "content": "(web results, already used)"} if m.get("name") == "search_web" else m for m in updated]
     with _history_lock:
-        _history = llm_client.trim_history(updated, MAX_HISTORY_MESSAGES)
+        _history = llm_client.trim_history(kept, MAX_HISTORY_MESSAGES)
     # The label names the model that actually answered (the fallback, if used).
     # An empty reply stays empty so the caller's status fallback still triggers.
-    return f"{reply}\n\n{llm_client.model_label()}" if reply.strip() else reply
+    if not reply.strip():
+        return ""
+    return "\n\n".join(filter(None, (clean_telegram_html(reply), tool_calls_text(calls), llm_client.model_label())))
+
+
+_SHOWN_CHARS = 160  # of each tool call's arguments and result
+
+
+def tool_calls_text(calls: list[tuple[str, str, str]]) -> str:
+    """The tools behind an answer, with what was asked and returned, folded up until tapped."""
+    if not calls:
+        return ""
+
+    def short(text: str) -> str:
+        text = " ".join(text.split())
+        return html.escape(text[:_SHOWN_CHARS] + ("…" if len(text) > _SHOWN_CHARS else ""), quote=False)
+
+    lines = [f"{i}. <b>{html.escape(name)}</b>({short((args or '').strip().removeprefix('{').removesuffix('}'))})\n→ {short(result)}"
+             for i, (name, args, result) in enumerate(calls, 1)]
+    return f"<blockquote expandable>🔧 Tool calls: {len(calls)}\n" + "\n".join(lines) + "</blockquote>"
 
 
 # ── Polling loop ────────────────────────────────────────────────────────────
@@ -1091,6 +1194,8 @@ HELP_TEXT = (
     "• <i>'What are the peak and partial peak timings?'</i>\n"
     "• <i>'Switch model to nvidia'</i> or <i>'Use gemini pro'</i>\n"
     "• <i>'Tesla to 80% by 7 AM'</i>\n"
+    "• <i>'When will it reach 80%? And 85%?'</i>\n"
+    "• <i>'Compare my cost per mile with California gas prices now'</i>\n"
     "• <i>'Charge with full power'</i>\n"
     "• <i>'Stop charging when battery goes below 40%'</i>\n"
     "• <i>'Turn on manual mode'</i>\n\n"
@@ -1278,10 +1383,10 @@ def _bot_polling_loop():
         bot.send_chat_action(message.chat.id, "typing")
         _pending_image.path = None
         try:
-            cleaned = clean_telegram_html(handle_message_with_llm(message.text))
+            reply = handle_message_with_llm(message.text)
             path, _pending_image.path = _pending_image.path, None
-            if cleaned:
-                _reply(message, cleaned)
+            if reply:
+                _reply(message, reply)
             elif not path:
                 # The model returned nothing; the live status is the most useful answer.
                 bot.reply_to(message, status_text(), parse_mode="HTML")

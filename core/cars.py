@@ -16,6 +16,7 @@ from reporting.logger import log
 SETTINGS_KEY = "CAR_LOG"
 # Car -> its runtime setting for miles per kWh.
 CARS = {"Model Y": "MODEL_Y_MILES_PER_KWH", "Prologue": "PROLOGUE_MILES_PER_KWH"}
+RANGES = {"Model Y": "MODEL_Y_RANGE_MILES", "Prologue": "PROLOGUE_RANGE_MILES"}
 FIRST_CAR = "Prologue"  # everything charged before the first recorded plug-in
 _KEPT = 300  # plug-ins; Telemetry holds about 62 days
 
@@ -26,9 +27,9 @@ def miles(car: str, kwh: float) -> float:
     return kwh * getattr(config, CARS[car])
 
 
-def model_y_kwh(battery_pct: float) -> float:
-    """Charger kWh (losses included) behind this many percent of the Model Y's battery."""
-    return battery_pct / 100 * config.MODEL_Y_RANGE_MILES / miles("Model Y", 1)
+def battery_kwh(car: str, battery_pct: float) -> float:
+    """Charger kWh (losses included) behind this many percent of the car's battery."""
+    return battery_pct / 100 * getattr(config, RANGES[car]) / miles(car, 1)
 
 
 def plug_log() -> dict[int, str]:
