@@ -33,7 +33,7 @@ PROVIDER_MODELS = {
     "nvidia":    "nvidia/nemotron-3.5-super-vl-120b-a12b",
     "openrouter": "openai/gpt-oss-120b:free",
     "groq":      "openai/gpt-oss-120b",
-    "openai":    "gpt-4o",
+    "openai":    "gpt-6.1-sol",
     "anthropic": "claude-sonnet-5",
 }
 
